@@ -1,0 +1,46 @@
+[package]
+name = "bail"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "A vim-style TUI email client"
+
+[dependencies]
+anyhow = "1"
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+async-trait = "0.1"
+chrono = "0.4"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+edtui = "0.11"
+futures-util = "0.3"
+fuzzy-matcher = "0.3"
+hickory-resolver = "0.26"
+html2text = "0.17"
+lettre = { version = "0.11", default-features = false, features = [
+  "builder", "smtp-transport", "tokio1", "tokio1-native-tls", "hostname"
+] }
+mail-parser = "1.0"
+mime_guess = "2"
+native-tls = "0.2"
+opaline = "0.4"
+ratatui = "0.30"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+textwrap = "0.16"
+thiserror = "2"
+tokio = { version = "1", features = [
+  "macros", "rt-multi-thread", "sync", "time", "net", "io-util", "fs"
+] }
+tokio-native-tls = "0.3"
+toml = "1"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+utf7-imap = "0.3"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+rcgen = "0.14"
+tempfile = "3"

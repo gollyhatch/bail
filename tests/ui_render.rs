@@ -1,0 +1,1674 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use bail::accounts::AccountRuntime;
+use bail::app::App;
+use bail::config::{
+    AccountConfig, Config, IncomingConfig, IncomingProtocol, OutgoingConfig, Security,
+};
+use bail::mail::{
+    AccountId, Attachment, Envelope, Flag, Flags, Folder, FolderKind, MailAccount, MailError,
+    Mailbox, ParsedMessage,
+};
+use bail::state::View;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Color;
+
+struct MockAccount {
+    id: AccountId,
+    folders: Vec<Folder>,
+    inbox: Vec<Envelope>,
+    bodies: Vec<(u32, ParsedMessage)>,
+}
+
+#[async_trait]
+impl MailAccount for MockAccount {
+    fn id(&self) -> AccountId {
+        self.id
+    }
+
+    async fn list_folders(&self) -> Result<Vec<Folder>, MailError> {
+        Ok(self.folders.clone())
+    }
+
+    async fn fetch_envelopes(
+        &self,
+        _folder: &str,
+        limit: usize,
+    ) -> Result<Vec<Envelope>, MailError> {
+        Ok(self.inbox.iter().take(limit).cloned().collect())
+    }
+
+    async fn fetch_message(&self, _folder: &str, uid: u32) -> Result<ParsedMessage, MailError> {
+        self.bodies
+            .iter()
+            .find(|(id, _)| *id == uid)
+            .map(|(_, message)| message.clone())
+            .ok_or_else(|| MailError::Protocol("missing".to_string()))
+    }
+
+    async fn set_flags(
+        &self,
+        _folder: &str,
+        _uid: u32,
+        _add: &[Flag],
+        _remove: &[Flag],
+    ) -> Result<(), MailError> {
+        Ok(())
+    }
+
+    async fn move_message(&self, _folder: &str, _uid: u32, _dest: &str) -> Result<(), MailError> {
+        Ok(())
+    }
+
+    async fn delete_permanently(&self, _folder: &str, _uid: u32) -> Result<(), MailError> {
+        Ok(())
+    }
+
+    async fn append(&self, _folder: &str, _raw: &[u8]) -> Result<(), MailError> {
+        Ok(())
+    }
+}
+
+fn account_config() -> AccountConfig {
+    AccountConfig {
+        name: "Personal".to_string(),
+        email: "me@example.com".to_string(),
+        password: "secret".to_string(),
+        identities: Vec::new(),
+        default_identity: 0,
+        incoming: IncomingConfig {
+            protocol: IncomingProtocol::Imap,
+            host: "imap.example.com".to_string(),
+            port: 993,
+            security: Security::Ssl,
+            username: "me@example.com".to_string(),
+            password: None,
+            ca_file: None,
+        },
+        outgoing: OutgoingConfig {
+            host: "smtp.example.com".to_string(),
+            port: 465,
+            security: Security::Ssl,
+            username: "me@example.com".to_string(),
+            password: None,
+            ca_file: None,
+        },
+        trash_folder: None,
+        archive_folder: None,
+        sent_folder: None,
+        drafts_folder: None,
+    }
+}
+
+fn folder(raw: &str, kind: FolderKind, unread: u32) -> Folder {
+    Folder {
+        raw_name: raw.to_string(),
+        display_name: raw.to_string(),
+        delimiter: Some('/'),
+        kind,
+        unread,
+        total: unread,
+    }
+}
+
+fn envelope(uid: u32, subject: &str, seen: bool) -> Envelope {
+    Envelope {
+        uid,
+        uidl: None,
+        subject: subject.to_string(),
+        from: vec![Mailbox {
+            name: Some("Ann".to_string()),
+            address: "ann@example.org".to_string(),
+        }],
+        reply_to: Vec::new(),
+        to: vec![Mailbox {
+            name: None,
+            address: "me@example.com".to_string(),
+        }],
+        cc: Vec::new(),
+        date: chrono::DateTime::parse_from_rfc3339(if uid == 2 {
+            "2024-01-03T03:04:05Z"
+        } else {
+            "2024-01-02T03:04:05Z"
+        })
+        .ok()
+        .map(|d| d.with_timezone(&chrono::Utc)),
+        flags: Flags {
+            seen,
+            ..Default::default()
+        },
+        message_id: Some("<m1@example.org>".to_string()),
+        in_reply_to: None,
+        references: Vec::new(),
+    }
+}
+
+fn parsed(uid: u32, subject: &str) -> ParsedMessage {
+    let envelope = envelope(uid, subject, true);
+    ParsedMessage {
+        headers: vec![
+            ("From".to_string(), "Ann <ann@example.org>".to_string()),
+            ("To".to_string(), "me@example.com".to_string()),
+            ("Subject".to_string(), subject.to_string()),
+            (
+                "Date".to_string(),
+                "Tue, 02 Jan 2024 03:04:05 +0000".to_string(),
+            ),
+        ],
+        envelope,
+        text: "Hello body\nSecond line".to_string(),
+        html: None,
+        html_converted: false,
+        attachments: vec![Attachment {
+            name: "report.pdf".to_string(),
+            mime: "application/pdf".to_string(),
+            data: vec![1, 2, 3],
+        }],
+    }
+}
+
+fn app() -> App {
+    let cfg = account_config();
+    let account = AccountRuntime {
+        cfg: cfg.clone(),
+        password: "secret".to_string(),
+        mail: Arc::new(MockAccount {
+            id: 0,
+            folders: vec![
+                folder("INBOX", FolderKind::Inbox, 2),
+                folder("Sent", FolderKind::Sent, 0),
+                folder("Archive", FolderKind::Archive, 0),
+                folder("Drafts", FolderKind::Drafts, 0),
+                folder("Trash", FolderKind::Trash, 0),
+            ],
+            inbox: vec![
+                envelope(2, "Second seeded subject", false),
+                envelope(1, "First seeded subject", true),
+            ],
+            bodies: vec![(2, parsed(2, "Second seeded subject"))],
+        }),
+        status: bail::accounts::AccountStatus::Ready,
+        folders: vec![
+            folder("INBOX", FolderKind::Inbox, 2),
+            folder("Sent", FolderKind::Sent, 0),
+            folder("Archive", FolderKind::Archive, 0),
+            folder("Drafts", FolderKind::Drafts, 0),
+            folder("Trash", FolderKind::Trash, 0),
+        ],
+        inbox: vec![
+            envelope(2, "Second seeded subject", false),
+            envelope(1, "First seeded subject", true),
+        ],
+        syncing: false,
+        folders_loaded: true,
+        idle_started: false,
+        idle_epoch: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+    };
+    let config = Config {
+        accounts: vec![cfg],
+        ..Default::default()
+    };
+    let mut app = App::new_with_accounts(config, "/tmp/bail-test.toml".into(), vec![account]);
+    app.view = View::List;
+    app.size = ratatui::layout::Rect::new(0, 0, 120, 40);
+    app
+}
+
+fn render_buffer(app: &mut App, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal.draw(|frame| bail::ui::render(app, frame)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+    let mut text = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            text.push_str(buffer[(x, y)].symbol());
+        }
+        text.push('\n');
+    }
+    text
+}
+
+fn render(app: &mut App, width: u16, height: u16) -> String {
+    let buffer = render_buffer(app, width, height);
+    buffer_text(&buffer)
+}
+
+fn press(app: &mut App, code: KeyCode) {
+    app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn ctrl(app: &mut App, c: char) {
+    app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+}
+
+#[tokio::test]
+async fn renders_unified_inbox() {
+    let mut app = app();
+    let text = render(&mut app, 120, 40);
+    assert!(
+        text.contains("Unified Inbox (2 unread / 2 total)"),
+        "{text}"
+    );
+    assert!(text.contains("Personal"), "{text}");
+    assert!(text.contains("Second seeded subject"), "{text}");
+    assert!(text.contains("First seeded subject"), "{text}");
+    assert!(text.contains('●'), "unread marker missing: {text}");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[1].trim(), "", "default vertical margin is one line");
+    assert!(
+        lines[2].starts_with("  ●"),
+        "default horizontal margin is two columns: {:?}",
+        lines[2]
+    );
+    let second = lines
+        .iter()
+        .position(|line| line.contains("Second seeded subject"))
+        .expect("second message visible");
+    let first = lines
+        .iter()
+        .position(|line| line.contains("First seeded subject"))
+        .expect("first message visible");
+    assert_eq!(first, second + 3, "one blank line between messages");
+    assert!(lines[second + 1].contains("Ann"));
+    assert!(lines[second + 2].trim().is_empty());
+    assert!(
+        !text.contains("TODAY") && !text.contains("OLDER"),
+        "single-bucket lists do not get date headers: {text}"
+    );
+}
+
+#[tokio::test]
+async fn selection_highlight_excludes_spacer_line() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.bulk.len(), 2);
+    let buffer = render_buffer(&mut app, 120, 40);
+    let selected_bg = app.theme.styles.selected.bg.unwrap();
+    let cursor_bg = app.theme.styles.selected_active.bg.unwrap();
+    // Header row 0, body starts at 1, default vertical margin 1.
+    assert_eq!(
+        buffer[(4, 3)].bg,
+        selected_bg,
+        "first details row highlighted"
+    );
+    assert_eq!(
+        buffer[(4, 4)].bg,
+        Color::Reset,
+        "first spacer not highlighted"
+    );
+    assert_eq!(
+        buffer[(4, 6)].bg,
+        cursor_bg,
+        "cursor details row highlighted"
+    );
+    assert_eq!(
+        buffer[(4, 7)].bg,
+        Color::Reset,
+        "cursor spacer not highlighted"
+    );
+}
+
+#[tokio::test]
+async fn list_margins_are_configurable() {
+    let mut app = app();
+    app.config.list_margin_horizontal = 4;
+    app.config.list_margin_vertical = 2;
+    let text = render(&mut app, 120, 40);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines[1].trim(), "");
+    assert_eq!(lines[2].trim(), "");
+    assert!(lines[3].starts_with("    ●"), "{:?}", lines[3]);
+    assert!(lines[3].contains("Second seeded subject"));
+}
+
+#[tokio::test]
+async fn date_range_headers_group_messages() {
+    let mut app = app();
+    let now = chrono::Utc::now();
+    app.accounts[0].inbox[0].date = Some(now);
+    app.accounts[0].inbox[1].date = Some(now - chrono::Duration::days(1));
+    app.rebuild_unified();
+    let text = render(&mut app, 120, 40);
+    let lines: Vec<&str> = text.lines().collect();
+    let today = lines
+        .iter()
+        .position(|line| line.contains("TODAY"))
+        .unwrap();
+    let subject = lines
+        .iter()
+        .position(|line| line.contains("Second seeded subject"))
+        .unwrap();
+    let yesterday = lines
+        .iter()
+        .position(|line| line.contains("YESTERDAY"))
+        .unwrap();
+    assert!(today < subject && subject < yesterday, "{text}");
+    assert_eq!(yesterday, subject + 3, "header follows the spacer");
+}
+
+#[tokio::test]
+async fn unified_header_count_refreshes_from_folder_totals() {
+    let mut app = app();
+    let mut folders = app.accounts[0].folders.clone();
+    folders[0].total = 77;
+    app.on_event(bail::app::AppEvent::Folders {
+        account: 0,
+        result: Ok(folders),
+    });
+    let text = render(&mut app, 120, 40);
+    assert!(
+        text.contains("Unified Inbox (2 unread / 77 total)"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn opens_reader_with_headers_and_attachments() {
+    let mut app = app();
+    app.bodies.insert(
+        bail::mail::MessageKey {
+            account: 0,
+            folder: "INBOX".to_string(),
+            uid: 2,
+        },
+        parsed(2, "Second seeded subject"),
+    );
+    press(&mut app, KeyCode::Enter);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Reading: Second seeded subject"), "{text}");
+    assert!(text.contains("From"), "{text}");
+    assert!(text.contains("ann@example.org"), "{text}");
+    assert!(text.contains("Hello body"), "{text}");
+    assert!(text.contains("report.pdf"), "{text}");
+    press(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.view, View::List, "h returns to the list");
+}
+
+#[tokio::test]
+async fn renders_compose_fields() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Compose"), "{text}");
+    assert!(text.contains("From"), "{text}");
+    assert!(text.contains("To"), "{text}");
+    assert!(text.contains("Subject"), "{text}");
+    assert!(text.contains("Body"), "{text}");
+    assert!(text.contains("Ctrl+S send"), "{text}");
+}
+
+#[tokio::test]
+async fn ga_opens_archive_folder() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(
+        app.selected_folder,
+        Some((0, "Archive".to_string())),
+        "ga should open the archive folder"
+    );
+    let text = render(&mut app, 120, 40);
+    assert!(
+        text.contains("Personal / Archive (0 unread / 0 total)"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn gd_and_gt_open_drafts_and_trash() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(app.selected_folder, Some((0, "Drafts".to_string())));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Personal / Drafts"), "{text}");
+
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('s'));
+    assert_eq!(app.selected_folder, Some((0, "Sent".to_string())));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Personal / Sent"), "{text}");
+
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Char('t'));
+    assert_eq!(app.selected_folder, Some((0, "Trash".to_string())));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Personal / Trash"), "{text}");
+}
+
+#[tokio::test]
+async fn space_selects_and_bulk_actions_apply_to_selection() {
+    let mut app = app();
+    // Two messages: uid 2 (unread) then uid 1 (read).
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.bulk.len(), 2, "space should select both rows");
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains('✓'), "selected rows should be marked: {text}");
+    assert!(text.contains("2 selected"), "{text}");
+
+    ctrl(&mut app, 'a');
+    assert_eq!(app.bulk.len(), 2, "Ctrl+A selects the whole folder");
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("2 selected"), "{text}");
+
+    press(&mut app, KeyCode::Char('u'));
+    assert!(app.bulk.is_empty(), "bulk selection clears after action");
+    assert!(app.visible.iter().all(|item| item.envelope.flags.seen));
+    let text = render(&mut app, 120, 40);
+    assert!(!text.contains("2 selected"), "{text}");
+
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.bulk.len(), 2);
+    press(&mut app, KeyCode::Char('s'));
+    assert!(app.visible.iter().all(|item| item.envelope.flags.flagged));
+    assert!(app.bulk.is_empty());
+
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.bulk.len(), 2);
+    press(&mut app, KeyCode::Char('M'));
+    match app.overlay.as_ref() {
+        Some(bail::state::Overlay::FolderPalette(palette)) => {
+            assert_eq!(palette.move_keys.len(), 2);
+        }
+        other => panic!("expected move palette, got {other:?}"),
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(
+        !app.bulk.is_empty(),
+        "cancelling a move keeps the selection"
+    );
+    press(&mut app, KeyCode::Esc);
+    assert!(app.bulk.is_empty(), "Esc clears the bulk selection");
+
+    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.bulk.len(), 2);
+    press(&mut app, KeyCode::Char('D'));
+    assert!(app.bulk.is_empty(), "bulk delete clears the selection");
+    assert_eq!(app.pending.len(), 2, "both messages should be dispatched");
+}
+
+#[tokio::test]
+async fn folder_palette_preselects_active_folder() {
+    let mut app = app();
+    ctrl(&mut app, 'k');
+    match app.overlay.as_ref() {
+        Some(bail::state::Overlay::FolderPalette(palette)) => {
+            assert_eq!(
+                palette.selected_entry().map(|entry| entry.display.as_str()),
+                Some("Unified Inbox")
+            );
+        }
+        other => panic!("expected folder palette, got {other:?}"),
+    }
+    press(&mut app, KeyCode::Esc);
+
+    app.selected_folder = Some((0, "Archive".to_string()));
+    app.refresh_visible();
+    ctrl(&mut app, 'k');
+    match app.overlay.as_ref() {
+        Some(bail::state::Overlay::FolderPalette(palette)) => {
+            assert!(
+                palette
+                    .selected_entry()
+                    .map(|entry| entry.display.contains("Archive"))
+                    .unwrap_or(false),
+                "active folder should be preselected"
+            );
+        }
+        other => panic!("expected folder palette, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn folder_view_sorts_newest_first() {
+    let mut app = app();
+    let older = envelope(1, "First seeded subject", true);
+    let newer = envelope(2, "Second seeded subject", false);
+    app.folder_cache
+        .insert((0, "INBOX".to_string()), vec![older, newer]);
+    app.selected_folder = Some((0, "INBOX".to_string()));
+    app.refresh_visible();
+    let uids: Vec<u32> = app.visible.iter().map(|item| item.key.uid).collect();
+    assert_eq!(uids, vec![2, 1], "folder rows are date-descending");
+    let text = render(&mut app, 120, 40);
+    let second = text.find("Second seeded subject").unwrap();
+    let first = text.find("First seeded subject").unwrap();
+    assert!(second < first, "{text}");
+}
+
+#[tokio::test]
+async fn folder_palette_search_is_fuzzy() {
+    let mut app = app();
+    ctrl(&mut app, 'k');
+    for c in "ARCH".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Personal / Archive"), "{text}");
+    assert!(!text.contains("Personal / INBOX"), "{text}");
+    press(&mut app, KeyCode::Esc);
+
+    ctrl(&mut app, 'k');
+    for c in "per arc".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Personal / Archive"), "{text}");
+    assert!(!text.contains("Personal / INBOX"), "{text}");
+    press(&mut app, KeyCode::Esc);
+
+    ctrl(&mut app, 'k');
+    for c in "personal/archive".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Personal / Archive"), "{text}");
+}
+
+#[tokio::test]
+async fn folder_palette_filters() {
+    let mut app = app();
+    ctrl(&mut app, 'k');
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Folders (Ctrl+K)"), "{text}");
+    assert!(
+        text.contains("Unified Inbox (2 unread / 2 total)"),
+        "{text}"
+    );
+    assert!(text.contains("Personal / INBOX"), "{text}");
+    for c in "trash".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Personal / Trash"), "{text}");
+    assert!(!text.contains("Personal / INBOX"), "{text}");
+}
+
+#[tokio::test]
+async fn too_small_terminal_message() {
+    let mut app = app();
+    app.size = ratatui::layout::Rect::new(0, 0, 50, 10);
+    let text = render(&mut app, 50, 10);
+    assert!(text.contains("terminal too small (min 60x15)"), "{text}");
+}
+
+#[tokio::test]
+async fn move_palette_excludes_current_folder() {
+    let mut app = app();
+    let inbox: Vec<bail::mail::Envelope> = app.accounts[0].inbox.clone();
+    app.folder_cache.insert((0, "INBOX".to_string()), inbox);
+    app.selected_folder = Some((0, "INBOX".to_string()));
+    app.refresh_visible();
+    app.list.select(Some(0));
+    press(&mut app, KeyCode::Char('M'));
+    match app.overlay.as_ref() {
+        Some(bail::state::Overlay::FolderPalette(palette)) => {
+            let displays: Vec<&str> = palette.entries.iter().map(|e| e.display.as_str()).collect();
+            assert!(
+                !displays.iter().any(|d| d.contains("INBOX")),
+                "{displays:?}"
+            );
+            assert!(displays.iter().any(|d| d.contains("Trash")), "{displays:?}");
+            assert_eq!(palette.move_keys.len(), 1);
+        }
+        other => panic!("expected move palette, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn reply_prefills_compose() {
+    let mut app = app();
+    app.bodies.insert(
+        bail::mail::MessageKey {
+            account: 0,
+            folder: "INBOX".to_string(),
+            uid: 2,
+        },
+        parsed(2, "Second seeded subject"),
+    );
+    press(&mut app, KeyCode::Char('r'));
+    let compose = app.compose.as_ref().expect("compose opened");
+    assert_eq!(compose.subject.value, "Re: Second seeded subject");
+    assert_eq!(compose.to.value, "ann@example.org");
+    assert!(compose.body_text().contains("> Hello body"));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Re: Second seeded subject"), "{text}");
+}
+
+#[tokio::test]
+async fn compose_attachments_add_and_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.txt");
+    std::fs::write(&path, b"attached").unwrap();
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    ctrl(&mut app, 'o');
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::TextPrompt(_))
+    ));
+    for c in path.to_string_lossy().chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    let compose = app.compose.as_ref().expect("compose still open");
+    assert_eq!(compose.attachments, vec![path]);
+    app.compose.as_mut().unwrap().focus = bail::keys::ComposeField::Subject;
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        app.compose.as_ref().unwrap().focus,
+        bail::keys::ComposeField::Attachments,
+        "attachments join the field order when present"
+    );
+    press(&mut app, KeyCode::Enter);
+    assert!(app.compose.as_ref().unwrap().editing);
+    press(&mut app, KeyCode::Esc);
+    ctrl(&mut app, 'x');
+    assert!(app.compose.as_ref().unwrap().attachments.is_empty());
+}
+
+#[tokio::test]
+async fn first_run_opens_wizard() {
+    let config = Config::default();
+    let mut app = App::new(config, "/tmp/bail-nonexistent-test.toml".into())
+        .await
+        .unwrap();
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Wizard(_))
+    ));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Add account"), "{text}");
+    assert!(text.contains("Email"), "{text}");
+    assert!(text.contains("Password"), "{text}");
+    for c in "me@example.com".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Tab);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Account name"), "{text}");
+    assert!(text.contains("Incoming host"), "{text}");
+}
+
+#[tokio::test]
+async fn slash_filters_mail_fuzzily() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('/'));
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Filter(_))
+    ));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Filter:"), "{text}");
+    assert!(text.contains("Enter apply"), "{text}");
+    for c in "ann second".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter, "ann second");
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Second seeded subject"), "{text}");
+    assert!(!text.contains("First seeded subject"), "{text}");
+    let header = text.lines().next().unwrap_or("");
+    assert!(
+        header.contains("filter: ann second"),
+        "active filter is shown in the header: {header}"
+    );
+
+    press(&mut app, KeyCode::Char('/'));
+    ctrl(&mut app, 'u');
+    press(&mut app, KeyCode::Enter);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("First seeded subject"), "{text}");
+    assert!(text.contains("Second seeded subject"), "{text}");
+    assert!(!text.contains("filter:"), "{text}");
+
+    // Esc on the list clears an applied filter without touching the messages.
+    press(&mut app, KeyCode::Char('/'));
+    for c in "zzz".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.filter.is_empty());
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("First seeded subject"), "{text}");
+}
+
+#[tokio::test]
+async fn filter_prompt_cancel_restores_messages() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('/'));
+    for c in "zzzz".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("No matching messages"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.filter.is_empty());
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("First seeded subject"), "{text}");
+    assert!(text.contains("Second seeded subject"), "{text}");
+}
+
+#[tokio::test]
+async fn removing_a_message_keeps_the_cursor_nearby() {
+    let mut app = app();
+    let mut oldest = envelope(3, "Third seeded subject", true);
+    oldest.date = Some(
+        chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc),
+    );
+    app.accounts[0].inbox.push(oldest);
+    app.accounts[0].folders[0].total = 3;
+    app.rebuild_unified();
+    assert_eq!(app.visible.len(), 3);
+
+    // Select the middle row and delete it.
+    press(&mut app, KeyCode::Char('j'));
+    let middle = app.visible[1].key.clone();
+    press(&mut app, KeyCode::Char('D'));
+    app.on_event(bail::app::AppEvent::ActionDone {
+        key: middle,
+        action: bail::app::ActionKind::Archive,
+        dest: Some("Archive".to_string()),
+        result: Ok(()),
+    });
+    assert_eq!(app.visible.len(), 2);
+    assert_eq!(app.list.selected(), Some(1), "cursor stays on the next row");
+    let totals: Vec<(&str, u32)> = app.accounts[0]
+        .folders
+        .iter()
+        .map(|folder| (folder.raw_name.as_str(), folder.total))
+        .collect();
+    assert!(totals.contains(&("INBOX", 2)), "{totals:?}");
+    assert!(totals.contains(&("Archive", 1)), "{totals:?}");
+    let text = render(&mut app, 120, 40);
+    assert!(
+        text.contains("Unified Inbox (2 unread / 2 total)"),
+        "{text}"
+    );
+
+    // Removing the last row falls back to the previous row.
+    press(&mut app, KeyCode::Char('G'));
+    let last = app.visible[1].key.clone();
+    press(&mut app, KeyCode::Char('D'));
+    app.on_event(bail::app::AppEvent::ActionDone {
+        key: last,
+        action: bail::app::ActionKind::Archive,
+        dest: Some("Archive".to_string()),
+        result: Ok(()),
+    });
+    assert_eq!(app.visible.len(), 1);
+    assert_eq!(app.list.selected(), Some(0));
+    let totals: Vec<(&str, u32)> = app.accounts[0]
+        .folders
+        .iter()
+        .map(|folder| (folder.raw_name.as_str(), folder.total))
+        .collect();
+    assert!(totals.contains(&("INBOX", 1)), "{totals:?}");
+    assert!(totals.contains(&("Archive", 2)), "{totals:?}");
+    let text = render(&mut app, 120, 40);
+    assert!(
+        text.contains("Unified Inbox (1 unread / 1 total)"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn compose_fields_support_readline_editing() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Enter);
+    for c in "one two three".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    ctrl(&mut app, 'w');
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "one two ");
+    ctrl(&mut app, 'a');
+    ctrl(&mut app, 'k');
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "");
+    for c in "abc".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    ctrl(&mut app, 'a');
+    ctrl(&mut app, 'e');
+    press(&mut app, KeyCode::Char('d'));
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "abcd");
+
+    ctrl(&mut app, 'a');
+    ctrl(&mut app, 'k');
+    for c in "one two".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
+    press(&mut app, KeyCode::Char('X'));
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "one Xtwo");
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.compose.as_ref().unwrap().editing);
+}
+
+#[tokio::test]
+async fn date_separator_sticks_while_scrolling() {
+    let mut app = app();
+    use chrono::TimeZone;
+    let local_today = chrono::Local::now().date_naive();
+    let today_noon = chrono::Local
+        .from_local_datetime(&local_today.and_hms_opt(12, 0, 0).expect("valid local noon"))
+        .single()
+        .expect("unambiguous local noon")
+        .with_timezone(&chrono::Utc);
+    let yesterday_noon = today_noon - chrono::Duration::days(1);
+    let today = |uid: u32, age_minutes: i64| {
+        let mut env = envelope(uid, &format!("Today message {uid}"), true);
+        env.date = Some(today_noon - chrono::Duration::minutes(age_minutes));
+        env
+    };
+    let yesterday = |uid: u32| {
+        let mut env = envelope(uid, &format!("Yesterday message {uid}"), true);
+        env.date = Some(yesterday_noon - chrono::Duration::minutes(i64::from(uid)));
+        env
+    };
+    app.accounts[0].inbox = vec![
+        today(10, 0),
+        today(11, 1),
+        today(12, 2),
+        today(13, 3),
+        today(14, 4),
+        today(15, 5),
+        yesterday(16),
+        yesterday(17),
+    ];
+    app.rebuild_unified();
+    let buffer = render_buffer(&mut app, 100, 15);
+    let bar_bg = app.theme.styles.date_bar.bg.unwrap();
+    assert_eq!(buffer[(0, 2)].bg, bar_bg, "header visible before scrolling");
+
+    press(&mut app, KeyCode::Char('G'));
+    let buffer = render_buffer(&mut app, 100, 15);
+    let text = buffer_text(&buffer);
+    assert!(
+        text.lines().nth(2).unwrap_or("").contains("TODAY"),
+        "sticky header is pinned at the top: {text}"
+    );
+    assert_eq!(
+        text.lines().nth(2).unwrap_or("").trim(),
+        "TODAY",
+        "sticky bar contains only the date label: {text}"
+    );
+    assert_eq!(buffer[(0, 2)].bg, bar_bg, "sticky bar spans the left edge");
+    assert_eq!(
+        buffer[(99, 2)].bg,
+        bar_bg,
+        "sticky bar spans the right edge"
+    );
+}
+
+#[tokio::test]
+async fn html_mail_renders_rich_text_and_links() {
+    let mut app = app();
+    let key = bail::mail::MessageKey {
+        account: 0,
+        folder: "INBOX".to_string(),
+        uid: 2,
+    };
+    let mut message = parsed(2, "Second seeded subject");
+    message.text = "PLAIN FALLBACK".to_string();
+    message.html = Some(
+        r#"<p>Hello <strong>bold</strong> and <a href="https://example.com/page">link</a></p>"#
+            .to_string(),
+    );
+    app.bodies.insert(key, message);
+    press(&mut app, KeyCode::Enter);
+
+    let buffer = render_buffer(&mut app, 120, 40);
+    let text = buffer_text(&buffer);
+    assert!(!text.contains("PLAIN FALLBACK"), "{text}");
+    assert!(text.contains("Hello bold"), "{text}");
+    assert!(text.contains("https://example.com/page"), "{text}");
+    assert!(text.contains("LINKS"), "{text}");
+    assert!(text.contains("ATTACHMENTS"), "{text}");
+    assert!(text.contains("HTML mail rendered as text"), "{text}");
+
+    let lines: Vec<&str> = text.lines().collect();
+    let bold_row = lines
+        .iter()
+        .position(|line| line.contains("Hello bold"))
+        .unwrap();
+    let bold_col = lines[bold_row].find("bold").unwrap() as u16;
+    assert!(
+        buffer[(bold_col, bold_row as u16)]
+            .modifier
+            .contains(ratatui::style::Modifier::BOLD),
+        "strong text is bold"
+    );
+    let link_row = lines
+        .iter()
+        .position(|line| line.contains("and link"))
+        .unwrap();
+    let link_col = lines[link_row].find("link").unwrap() as u16;
+    assert!(
+        buffer[(link_col, link_row as u16)]
+            .modifier
+            .contains(ratatui::style::Modifier::UNDERLINED),
+        "links are underlined"
+    );
+}
+
+#[tokio::test]
+async fn reader_link_picker_fuzzy_filters_and_closes() {
+    use bail::state::Overlay;
+    let mut app = app();
+    let key = bail::mail::MessageKey {
+        account: 0,
+        folder: "INBOX".to_string(),
+        uid: 2,
+    };
+    let mut message = parsed(2, "Second seeded subject");
+    message.html = Some(
+        r#"<p><a href="https://example.com/alpha">Alpha</a> and <a href="https://rust-lang.org">Rust</a></p>"#
+            .to_string(),
+    );
+    app.bodies.insert(key, message);
+    press(&mut app, KeyCode::Enter);
+    render(&mut app, 120, 40);
+    press(&mut app, KeyCode::Char('L'));
+    assert!(matches!(app.overlay.as_ref(), Some(Overlay::LinkPicker(_))));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Links (L)"), "{text}");
+    assert!(text.contains("https://example.com/alpha"), "{text}");
+    assert!(text.contains("https://rust-lang.org"), "{text}");
+
+    for c in "rust".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("https://rust-lang.org"), "{text}");
+    assert!(!text.contains("https://example.com/alpha"), "{text}");
+
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+}
+
+#[tokio::test]
+async fn reader_link_picker_extracts_plain_text_urls() {
+    let mut app = app();
+    let key = bail::mail::MessageKey {
+        account: 0,
+        folder: "INBOX".to_string(),
+        uid: 2,
+    };
+    let mut message = parsed(2, "Second seeded subject");
+    message.html = None;
+    message.text = "See (https://example.com/docs).".to_string();
+    app.bodies.insert(key, message);
+    press(&mut app, KeyCode::Enter);
+    render(&mut app, 120, 40);
+    press(&mut app, KeyCode::Char('L'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("https://example.com/docs"), "{text}");
+}
+
+#[tokio::test]
+async fn compose_navigates_fields_with_jk_and_edits_on_enter() {
+    use bail::keys::ComposeField;
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::To);
+    assert!(!app.compose.as_ref().unwrap().editing);
+
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Cc);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Bcc);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Subject);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Body);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::From);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::To);
+
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::From);
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Body);
+    press(&mut app, KeyCode::Char('g'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::From);
+    press(&mut app, KeyCode::Char('G'));
+    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Body);
+
+    // Enter starts editing; Esc restores the previous value.
+    app.compose.as_mut().unwrap().focus = ComposeField::To;
+    press(&mut app, KeyCode::Enter);
+    assert!(app.compose.as_ref().unwrap().editing);
+    for c in "discard me".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.compose.as_ref().unwrap().editing);
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "");
+
+    press(&mut app, KeyCode::Enter);
+    for c in "keep".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "keep");
+
+    // Body: Enter starts the editor, Ctrl+Enter commits, Esc reverts.
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Enter);
+    assert!(app.compose.as_ref().unwrap().editing);
+    assert_eq!(
+        app.compose.as_ref().unwrap().body.mode,
+        edtui::EditorMode::Insert
+    );
+    for c in "draft".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.compose.as_ref().unwrap().editing);
+    assert_eq!(app.compose.as_ref().unwrap().body_text(), "");
+
+    press(&mut app, KeyCode::Enter);
+    for c in "final".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+    assert!(!app.compose.as_ref().unwrap().editing);
+    assert_eq!(app.compose.as_ref().unwrap().body_text(), "final");
+}
+
+#[tokio::test]
+async fn theme_search_supports_readline_editing() {
+    use bail::state::Overlay;
+    fn input(app: &App) -> (String, usize) {
+        match app.overlay.as_ref() {
+            Some(Overlay::ThemePicker(state)) => (state.input.value.clone(), state.input.cursor),
+            other => panic!("expected theme picker, got {other:?}"),
+        }
+    }
+
+    let mut app = app();
+    let original = app.theme.name.clone();
+    ctrl(&mut app, 't');
+    for c in "one two three".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    ctrl(&mut app, 'w');
+    assert_eq!(input(&app).0, "one two ");
+    ctrl(&mut app, 'u');
+    assert_eq!(input(&app).0, "");
+    for c in "one two".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL));
+    assert_eq!(input(&app).1, 4);
+    app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
+    assert_eq!(input(&app).1, 0);
+    app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::ALT));
+    assert_eq!(input(&app).1, 3);
+    app.on_key(KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL));
+    assert_eq!(input(&app).1, 7);
+    ctrl(&mut app, 'a');
+    assert_eq!(input(&app).1, 0);
+    ctrl(&mut app, 'e');
+    assert_eq!(input(&app).1, 7);
+    ctrl(&mut app, 'a');
+    ctrl(&mut app, 'k');
+    assert_eq!(input(&app).0, "");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.theme.name, original);
+}
+
+#[tokio::test]
+async fn account_settings_navigates_identities_and_sets_default() {
+    use bail::state::Overlay;
+    use bail::ui::settings::SettingsField;
+
+    let mut app = app();
+    ctrl(&mut app, ',');
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(Overlay::AccountSettings(_))
+    ));
+    press(&mut app, KeyCode::Esc);
+    // Fallback for terminals that deliver Ctrl+, as a plain comma.
+    press(&mut app, KeyCode::Char(','));
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(Overlay::AccountSettings(_))
+    ));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Account settings"), "{text}");
+    assert!(text.contains("IDENTITIES"), "{text}");
+    assert!(!text.contains("Signature"), "{text}");
+
+    press(&mut app, KeyCode::Insert);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identities.len(), 2);
+        assert_eq!(state.identity_sel, 1);
+        assert_eq!(state.field(), SettingsField::Identities);
+    } else {
+        panic!("settings closed");
+    }
+
+    press(&mut app, KeyCode::Char('j'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identity_sel, 0, "j selects the previous identity");
+    }
+    press(&mut app, KeyCode::Char('k'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identity_sel, 1, "k selects the next identity");
+    }
+
+    press(&mut app, KeyCode::Char('d'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.default_identity, 1, "d makes the selection default");
+    }
+
+    press(&mut app, KeyCode::Enter);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert!(state.editing);
+        assert_eq!(state.field(), SettingsField::IdentityName);
+        assert_eq!(state.identity_sel, 1);
+    }
+    ctrl(&mut app, 'u');
+    for c in "Second Person".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identities[1].name.value, "Second Person");
+    }
+
+    press(&mut app, KeyCode::Char('j'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.field(), SettingsField::IdentityEmail);
+    }
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "second@example.com".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identities[1].email.value, "second@example.com");
+    }
+
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char('k'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.field(), SettingsField::Identities);
+    }
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "First Person".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identities[0].name.value, "First Person");
+        assert_eq!(state.identities[1].name.value, "Second Person");
+    }
+
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("First Person"), "{text}");
+    assert!(text.contains("Second Person"), "{text}");
+    assert!(text.contains("* Second Person"), "default marker: {text}");
+}
+
+#[tokio::test]
+async fn account_settings_identity_fields_are_editable() {
+    use bail::state::Overlay;
+    use bail::ui::settings::{FIELDS, SettingsField};
+    let mut app = app();
+    ctrl(&mut app, ',');
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_mut() {
+        state.focus = FIELDS
+            .iter()
+            .position(|field| *field == SettingsField::IdentityName)
+            .unwrap();
+    }
+    press(&mut app, KeyCode::Enter);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert!(state.editing);
+    }
+    ctrl(&mut app, 'u');
+    for c in "Renamed Person".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identities[0].name.value, "Renamed Person");
+        assert!(!state.editing);
+    }
+
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_mut() {
+        state.focus = FIELDS
+            .iter()
+            .position(|field| *field == SettingsField::IdentityEmail)
+            .unwrap();
+    }
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "renamed@example.com".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identities[0].email.value, "renamed@example.com");
+    }
+
+    // Esc in edit mode restores the previous value.
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_mut() {
+        state.focus = FIELDS
+            .iter()
+            .position(|field| *field == SettingsField::IdentityName)
+            .unwrap();
+    }
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    press(&mut app, KeyCode::Char('Z'));
+    press(&mut app, KeyCode::Esc);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identities[0].name.value, "Renamed Person");
+        assert!(!state.editing);
+    }
+}
+
+#[tokio::test]
+async fn account_settings_field_navigation_does_not_wrap() {
+    use bail::state::Overlay;
+    use bail::ui::settings::{FIELDS, SettingsField};
+    let mut app = app();
+    ctrl(&mut app, ',');
+    press(&mut app, KeyCode::Char('G'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.field(), SettingsField::IdentityEmail);
+    }
+    press(&mut app, KeyCode::Char('j'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(
+            state.field(),
+            SettingsField::IdentityEmail,
+            "last field stays selected"
+        );
+        assert_eq!(state.focus, FIELDS.len() - 1);
+    }
+    press(&mut app, KeyCode::Char('g'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.field(), SettingsField::AccountName);
+    }
+    press(&mut app, KeyCode::Char('k'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(
+            state.field(),
+            SettingsField::AccountName,
+            "first field stays selected"
+        );
+        assert_eq!(state.focus, 0);
+    }
+}
+
+#[tokio::test]
+async fn account_settings_scroll_keeps_lower_fields_visible() {
+    let mut app = app();
+    ctrl(&mut app, ',');
+    press(&mut app, KeyCode::Char('G'));
+    let text = render(&mut app, 120, 20);
+    assert!(text.contains("Identity email"), "{text}");
+
+    press(&mut app, KeyCode::Char('k'));
+    let text = render(&mut app, 120, 20);
+    assert!(
+        text.contains("Identity email"),
+        "identity email field stays visible while moving one field up: {text}"
+    );
+}
+
+#[tokio::test]
+async fn account_settings_q_closes_only_when_not_editing() {
+    use bail::state::Overlay;
+    let mut app = app();
+    ctrl(&mut app, ',');
+    press(&mut app, KeyCode::Char('q'));
+    assert!(
+        app.overlay.is_none(),
+        "q closes settings in navigation mode"
+    );
+
+    ctrl(&mut app, ',');
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(Overlay::AccountSettings(state)) if state.editing
+    ));
+    press(&mut app, KeyCode::Char('q'));
+    assert!(
+        matches!(
+            app.overlay.as_ref(),
+            Some(Overlay::AccountSettings(state)) if state.editing
+        ),
+        "q is typed while editing a field"
+    );
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert!(state.account_name.value.ends_with('q'));
+    }
+}
+
+#[tokio::test]
+async fn compose_uses_account_default_identity() {
+    let mut app = app();
+    app.accounts[0].cfg.identities = vec![
+        bail::config::Identity {
+            name: "First".to_string(),
+            email: "first@example.com".to_string(),
+        },
+        bail::config::Identity {
+            name: "Second".to_string(),
+            email: "second@example.com".to_string(),
+        },
+    ];
+    app.accounts[0].cfg.default_identity = 1;
+    press(&mut app, KeyCode::Char('c'));
+    assert_eq!(app.compose.as_ref().unwrap().identity_idx, 1);
+}
+
+#[tokio::test]
+async fn account_settings_save_writes_config() {
+    use bail::state::Overlay;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut app = app();
+    app.config_path = path.clone();
+    ctrl(&mut app, ',');
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "Renamed account".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 's');
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while matches!(app.overlay, Some(Overlay::AccountSettings(_))) {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let event = tokio::time::timeout(remaining, app.events_rx.recv())
+            .await
+            .expect("settings save timed out")
+            .expect("event channel closed");
+        app.on_event(event);
+    }
+    assert_eq!(app.config.accounts[0].name, "Renamed account");
+    assert_eq!(app.accounts[0].cfg.name, "Renamed account");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("name = \"Renamed account\""), "{saved}");
+}
+
+#[tokio::test]
+async fn compose_ctrl_c_in_insert_mode_only_leaves_insert() {
+    use bail::keys::ComposeField;
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    for _ in 0..4 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    assert_eq!(
+        app.compose.as_ref().unwrap().focus,
+        ComposeField::Body,
+        "attachments are empty, so Subject advances to Body"
+    );
+    press(&mut app, KeyCode::Enter);
+    assert!(app.compose.as_ref().unwrap().editing);
+    assert_eq!(
+        app.compose.as_ref().unwrap().body.mode,
+        edtui::EditorMode::Insert
+    );
+    ctrl(&mut app, 'c');
+    assert!(app.compose.is_some(), "compose stays open");
+    assert!(app.overlay.is_none(), "no discard confirmation");
+    assert_eq!(
+        app.compose.as_ref().unwrap().body.mode,
+        edtui::EditorMode::Normal,
+        "Ctrl+C exits insert mode"
+    );
+
+    // Outside insert mode it keeps the existing discard behavior.
+    ctrl(&mut app, 'c');
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Confirm(_))
+    ));
+}
+
+#[tokio::test]
+async fn missing_password_opens_prompt() {
+    let mut cfg = account_config();
+    cfg.password.clear();
+    let config = Config {
+        accounts: vec![cfg],
+        ..Default::default()
+    };
+    let mut app = App::new(config, "/tmp/bail-no-password-test.toml".into())
+        .await
+        .unwrap();
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Password(_))
+    ));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Password required"), "{text}");
+    assert!(text.contains("Personal"), "{text}");
+}
+
+#[tokio::test]
+async fn compose_ctrl_q_discards_immediately() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    assert!(app.compose.is_some());
+    ctrl(&mut app, 'q');
+    assert!(
+        app.compose.is_none(),
+        "Ctrl+Q discards without confirmation"
+    );
+    assert!(app.overlay.is_none());
+    assert_eq!(app.view, View::List);
+}
+
+#[tokio::test]
+async fn compose_ctrl_c_requires_confirmation_outside_insert() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    ctrl(&mut app, 'c');
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Confirm(_))
+    ));
+    press(&mut app, KeyCode::Char('n'));
+    assert!(app.compose.is_some(), "cancelling keeps the draft");
+    assert!(app.overlay.is_none());
+
+    ctrl(&mut app, 'c');
+    press(&mut app, KeyCode::Char('y'));
+    assert!(app.compose.is_none());
+}
+
+#[tokio::test]
+async fn help_search_filters_entries() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('?'));
+    press(&mut app, KeyCode::Char('/'));
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Help(state)) if state.searching
+    ));
+    for c in "default identity".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Search: default identity"), "{text}");
+    assert!(text.contains("ACCOUNT SETTINGS"), "{text}");
+    assert!(
+        text.contains("make selected identity the default"),
+        "{text}"
+    );
+    assert!(!text.contains("GLOBAL"), "{text}");
+
+    press(&mut app, KeyCode::Char('/'));
+    ctrl(&mut app, 'u');
+    for c in "zzzz".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("No matching help entries"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("GLOBAL"), "{text}");
+    assert!(!text.contains("Search:"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+}
+
+#[tokio::test]
+async fn status_bar_and_help_highlight_keys() {
+    let mut app = app();
+    let buffer = render_buffer(&mut app, 120, 40);
+    let text = buffer_text(&buffer);
+    let (x, y) = find_text(&buffer, "Ctrl+K").expect("status hint contains Ctrl+K");
+    assert_eq!(
+        buffer[(x, y)].fg,
+        app.theme.styles.key.fg.unwrap(),
+        "status bar key uses the key foreground: {text}"
+    );
+    assert_eq!(
+        buffer[(x, y)].bg,
+        app.theme.styles.key.bg.unwrap(),
+        "status bar key uses the key background: {text}"
+    );
+
+    press(&mut app, KeyCode::Char('?'));
+    let buffer = render_buffer(&mut app, 120, 40);
+    let (x, y) = find_text(&buffer, "Ctrl+K").expect("help contains Ctrl+K");
+    assert_eq!(
+        buffer[(x, y)].fg,
+        app.theme.styles.key.fg.unwrap(),
+        "help keys use the key foreground"
+    );
+    assert_eq!(
+        buffer[(x, y)].bg,
+        app.theme.styles.key.bg.unwrap(),
+        "help keys use the key background"
+    );
+}
+
+fn find_text(buffer: &ratatui::buffer::Buffer, needle: &str) -> Option<(u16, u16)> {
+    for y in 0..buffer.area.height {
+        let mut line = String::new();
+        for x in 0..buffer.area.width {
+            line.push_str(buffer[(x, y)].symbol());
+        }
+        if let Some(byte) = line.find(needle) {
+            let x = line[..byte].chars().count() as u16;
+            return Some((x, y));
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn folder_palette_shows_unread_counts_without_searching_them() {
+    let mut app = app();
+    ctrl(&mut app, 'k');
+    let text = render(&mut app, 120, 40);
+    let inbox = text
+        .lines()
+        .find(|line| line.contains("Personal / INBOX"))
+        .expect("inbox row");
+    assert!(inbox.contains("2 unread"), "{text}");
+    let archive = text
+        .lines()
+        .find(|line| line.contains("Personal / Archive"))
+        .expect("archive row");
+    assert!(archive.contains("0 unread"), "{text}");
+
+    press(&mut app, KeyCode::Esc);
+    ctrl(&mut app, 'k');
+    for c in "unread".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("no matching folders"), "{text}");
+    assert!(!text.contains("Personal / INBOX"), "{text}");
+}
+
+#[tokio::test]
+async fn folder_palette_shows_folder_icons_and_hints() {
+    use bail::ui::icons::folder_icon;
+    let mut app = app();
+    let text = render(&mut app, 120, 40);
+    let inbox = format!("{} Unified Inbox", folder_icon(FolderKind::Inbox));
+    assert!(text.contains(&inbox), "header folder icon: {text}");
+
+    ctrl(&mut app, 'k');
+    let text = render(&mut app, 120, 40);
+    for (kind, name) in [
+        (FolderKind::Inbox, "Unified Inbox"),
+        (FolderKind::Inbox, "Personal / INBOX"),
+        (FolderKind::Sent, "Personal / Sent"),
+        (FolderKind::Archive, "Personal / Archive"),
+        (FolderKind::Drafts, "Personal / Drafts"),
+        (FolderKind::Trash, "Personal / Trash"),
+    ] {
+        let expected = format!("{}  {name}", folder_icon(kind));
+        assert!(text.contains(&expected), "missing {expected}: {text}");
+    }
+    assert!(text.contains("type filter"), "{text}");
+}
+
+#[tokio::test]
+async fn help_and_theme_picker_render() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('?'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Ctrl+K"), "{text}");
+    assert!(text.contains("GLOBAL"), "{text}");
+    press(&mut app, KeyCode::Char('G'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("ACCOUNT WIZARD"), "{text}");
+    assert!(text.contains("read state is session-only"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    let original = app.theme.name.clone();
+    ctrl(&mut app, 't');
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("themes"), "{text}");
+    assert!(text.contains("Catppuccin Mocha"), "{text}");
+    for c in "nord".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    assert_eq!(app.theme.name, "nord", "typing filters with live preview");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.theme.name, original, "Esc restores the previous theme");
+}
