@@ -116,20 +116,22 @@ impl Styles {
             .fg(color_or(theme, tokens::TEXT_PRIMARY, Color::Reset))
             .add_modifier(Modifier::BOLD);
         let read = Style::default().fg(color_or(theme, tokens::TEXT_SECONDARY, Color::Gray));
-        // Inverted accent bar, dimmed toward the canvas so it is not too harsh.
-        let date_bar_bg = mix(
-            color_or(theme, tokens::BG_BASE, Color::Reset),
-            color_or(theme, tokens::ACCENT_PRIMARY, Color::Cyan),
-            0.7,
+        // Date separators use the theme's dark active surface with bright text.
+        let date_bar_bg = color_or(
+            theme,
+            tokens::BG_ACTIVE,
+            mix(
+                color_or(theme, tokens::BG_BASE, Color::Reset),
+                color_or(theme, tokens::ACCENT_PRIMARY, Color::Cyan),
+                0.35,
+            ),
         );
+        let date_bar_text = contrast_text(date_bar_bg);
         let date_bar = Style::default()
-            .fg(color_or(theme, tokens::BG_BASE, Color::Black))
+            .fg(date_bar_text)
             .bg(date_bar_bg)
             .add_modifier(Modifier::BOLD);
-        // Keep the bar background flat; make the label bold and high-contrast.
-        let date_bar_label = date_bar
-            .add_modifier(Modifier::BOLD)
-            .fg(contrast_text(date_bar_bg));
+        let date_bar_label = date_bar.add_modifier(Modifier::BOLD).fg(date_bar_text);
         let key = Style::default()
             .fg(color_or(theme, tokens::ACCENT_PRIMARY, Color::Cyan))
             .bg(selection_bg)
@@ -237,9 +239,12 @@ mod tests {
             "bulk+cursor rows are distinguishable"
         );
         let accent = Color::from(theme.theme.color(tokens::ACCENT_PRIMARY));
-        let base = Color::from(theme.theme.color(tokens::BG_BASE));
-        assert_eq!(theme.styles.date_bar.bg, Some(mix(base, accent, 0.7)));
+        assert_eq!(theme.styles.date_bar.bg, Some(active));
         assert_ne!(theme.styles.date_bar.bg, Some(accent));
+        assert!(
+            relative_luminance(active) < relative_luminance(accent),
+            "date bar background is darker than the accent"
+        );
         assert_eq!(
             theme.styles.date_bar_label.bg, theme.styles.date_bar.bg,
             "label shares the bar background"
@@ -262,7 +267,8 @@ mod tests {
         );
         assert_eq!(
             theme.styles.date_bar.fg,
-            Some(Color::from(theme.theme.color(tokens::BG_BASE)))
+            Some(contrast_text(active)),
+            "date bar text is bright against the dark background"
         );
         assert_eq!(
             theme.styles.date_bar_label.fg,
