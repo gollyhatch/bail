@@ -27,6 +27,7 @@ impl ReaderState {
             message: None,
             loading: true,
             scroll: 0,
+            show_full_headers: false,
             wrap_width: 0,
             wrapped: Vec::new(),
             links: Vec::new(),
@@ -336,7 +337,13 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     let headers = reader
         .message
         .as_ref()
-        .map(|message| message.headers.clone())
+        .map(|message| {
+            if reader.show_full_headers && !message.raw_headers.is_empty() {
+                message.raw_headers.clone()
+            } else {
+                message.headers.clone()
+            }
+        })
         .unwrap_or_default();
 
     let horizontal = if inner.width > 12 { 2 } else { 0 };

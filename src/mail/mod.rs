@@ -219,7 +219,10 @@ pub fn human_size(bytes: u64) -> String {
 #[derive(Clone, Debug)]
 pub struct ParsedMessage {
     pub envelope: Envelope,
+    /// Curated headers shown by default (`From`, `To`, `Cc`, `Subject`, `Date`).
     pub headers: Vec<(String, String)>,
+    /// Every header of the message, in document order.
+    pub raw_headers: Vec<(String, String)>,
     pub text: String,
     pub html: Option<String>,
     pub html_converted: bool,

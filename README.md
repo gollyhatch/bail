@@ -132,6 +132,7 @@ Press `?` in the app for the searchable help.
 | `gg` `G` | top / bottom |
 | `a` | save attachment |
 | `i` | toggle images |
+| `H` | toggle full message headers |
 | `L` | link list |
 | `U` | unsubscribe |
 | `F` `T` `z` | search, threads, undo |

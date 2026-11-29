@@ -167,6 +167,7 @@ pub fn parse_message(raw: &[u8], fallback_date: Option<DateTime<Utc>>) -> Parsed
                 ..Envelope::default()
             },
             headers: Vec::new(),
+            raw_headers: Vec::new(),
             text: "[no text body]".to_string(),
             html: None,
             html_converted: false,
@@ -224,9 +225,21 @@ pub fn parse_message(raw: &[u8], fallback_date: Option<DateTime<Utc>>) -> Parsed
         });
     }
     let headers = build_headers(&envelope);
+    let raw_headers = message
+        .headers()
+        .iter()
+        .map(|header| {
+            let value = String::from_utf8_lossy(header.raw_value())
+                .replace(['\r', '\n'], " ")
+                .trim()
+                .to_string();
+            (header.raw_name().to_string(), value)
+        })
+        .collect();
     ParsedMessage {
         envelope,
         headers,
+        raw_headers,
         text,
         html,
         html_converted,
@@ -502,6 +515,23 @@ aGVsbG8=\r\n\
         assert_eq!(
             parsed.envelope.message_id.as_deref(),
             Some("<root@example.com>")
+        );
+        assert!(
+            parsed
+                .raw_headers
+                .iter()
+                .any(|(name, value)| name.eq_ignore_ascii_case("Message-ID")
+                    && value == "<root@example.com>"),
+            "{:?}",
+            parsed.raw_headers
+        );
+        assert!(
+            parsed
+                .raw_headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("MIME-Version")),
+            "headers outside the curated set are kept: {:?}",
+            parsed.raw_headers
         );
         assert_eq!(parsed.headers[0].0, "From");
     }

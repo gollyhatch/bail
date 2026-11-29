@@ -77,6 +77,7 @@ const SECTIONS: &[Section] = &[
             ("G", "bottom"),
             ("a", "save attachment"),
             ("i", "toggle images"),
+            ("H", "toggle full message headers"),
             ("L", "open link list"),
             ("U", "unsubscribe from newsletter"),
             ("F", "search the mailbox on the server"),

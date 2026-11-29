@@ -189,6 +189,18 @@ fn parsed(uid: u32, subject: &str) -> ParsedMessage {
                 "Tue, 02 Jan 2024 03:04:05 +0000".to_string(),
             ),
         ],
+        raw_headers: vec![
+            ("Return-Path".to_string(), "<ann@example.org>".to_string()),
+            ("From".to_string(), "Ann <ann@example.org>".to_string()),
+            ("To".to_string(), "me@example.com".to_string()),
+            ("Subject".to_string(), subject.to_string()),
+            (
+                "Date".to_string(),
+                "Tue, 02 Jan 2024 03:04:05 +0000".to_string(),
+            ),
+            ("Message-ID".to_string(), format!("<m{uid}@example.org>")),
+            ("X-Mailer".to_string(), "bail tests".to_string()),
+        ],
         envelope,
         text: "Hello body\nSecond line".to_string(),
         html: None,
@@ -559,6 +571,38 @@ async fn unified_header_count_refreshes_from_folder_totals() {
         text.contains("Unified Inbox (2 unread / 77 total)"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn reader_toggles_full_headers() {
+    let mut app = app();
+    app.bodies.insert(
+        bail::mail::MessageKey {
+            account: 0,
+            folder: "INBOX".to_string(),
+            uid: 2,
+        },
+        parsed(2, "Second seeded subject"),
+    );
+    press(&mut app, KeyCode::Enter);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("From"), "{text}");
+    assert!(
+        !text.contains("Message-ID"),
+        "only curated headers by default: {text}"
+    );
+
+    press(&mut app, KeyCode::Char('H'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Message-ID"), "{text}");
+    assert!(text.contains("<m2@example.org>"), "{text}");
+    assert!(text.contains("Return-Path"), "{text}");
+    assert!(text.contains("full headers on"), "{text}");
+
+    press(&mut app, KeyCode::Char('H'));
+    let text = render(&mut app, 120, 40);
+    assert!(!text.contains("Message-ID"), "{text}");
+    assert!(text.contains("From"), "{text}");
 }
 
 #[tokio::test]

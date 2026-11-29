@@ -147,6 +147,8 @@ pub struct ReaderState {
     pub message: Option<ParsedMessage>,
     pub loading: bool,
     pub scroll: u16,
+    /// Show every header of the message instead of the curated set.
+    pub show_full_headers: bool,
     pub wrap_width: u16,
     pub wrapped: Vec<ratatui::text::Line<'static>>,
     pub links: Vec<crate::ui::link_picker::LinkEntry>,
@@ -786,6 +788,7 @@ impl App {
             Action::MoveTo => self.move_current(),
             Action::Undo => self.undo_last(),
             Action::ToggleThreads => self.toggle_threads(),
+            Action::ToggleHeaders => self.toggle_full_headers(),
             Action::Attachments => self.open_attachments(),
             Action::OpenLinks => self.open_link_picker(),
             Action::ToggleImages => self.toggle_images(),
@@ -3539,6 +3542,22 @@ impl App {
         if let (Some(reader), picker) = (reader.as_mut(), image_picker) {
             reader.prepare_images(picker, width);
         }
+    }
+
+    fn toggle_full_headers(&mut self) {
+        let Some(reader) = self.reader.as_mut() else {
+            return;
+        };
+        reader.show_full_headers = !reader.show_full_headers;
+        let full = reader.show_full_headers;
+        self.toast(
+            ToastKind::Info,
+            if full {
+                "full headers on"
+            } else {
+                "headers hidden"
+            },
+        );
     }
 
     fn toggle_images(&mut self) {
