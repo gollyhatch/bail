@@ -246,11 +246,6 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             styles.muted,
         )));
     }
-    lines.push(Line::default());
-    lines.push(Line::from(vec![
-        Span::styled("e", styles.key),
-        Span::styled(" edit message in external editor", styles.text),
-    ]));
     if let Some(signature) = compose
         .signature
         .as_deref()

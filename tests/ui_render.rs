@@ -609,13 +609,18 @@ async fn renders_compose_fields() {
         .find(|line| line.contains("Subject"))
         .expect("subject row");
     assert!(subject_row.contains("(no subject)"), "{text}");
-    assert!(text.contains("edit message in external editor"), "{text}");
-    assert!(text.contains("Ctrl+S send"), "{text}");
+    assert!(
+        !text.contains("edit message in external editor"),
+        "the editor hint lives in the footer only: {text}"
+    );
     let footer = text
         .lines()
         .position(|line| line.contains("i identity"))
         .expect("compose footer");
-    let col = text.lines().nth(footer).unwrap().find("identity").unwrap() as u16;
+    let footer_line = text.lines().nth(footer).expect("compose footer");
+    assert!(footer_line.contains("e edit"), "{text}");
+    assert!(text.contains("Ctrl+S send"), "{text}");
+    let col = footer_line.find("identity").unwrap() as u16;
     assert_eq!(
         buffer[(col, footer as u16)].bg,
         app.theme.styles.base.bg.unwrap(),
