@@ -219,6 +219,9 @@ pub struct App {
     pub preferences_pending: Option<Config>,
     /// Settings screen parked while a subsection (theme picker, account) is open.
     pub settings_suspended: Option<SettingsState>,
+    /// `bail compose`: no mailbox views, quit once the message is done.
+    pub compose_only: bool,
+    compose_started: bool,
     pub pending_compose: Option<(MessageKey, PendingComposeKind)>,
     pub password_queue: Vec<usize>,
     pub idle_pending: HashSet<AccountId>,
@@ -248,6 +251,34 @@ impl App {
         }
         app.startup();
         Ok(app)
+    }
+
+    /// Session for `bail compose`: no mailbox views, straight to the editor.
+    pub async fn new_compose(config: Config, config_path: PathBuf) -> anyhow::Result<Self> {
+        let mut app = Self::new(config, config_path).await?;
+        app.compose_only = true;
+        app.try_open_compose();
+        if !app.compose_started && app.overlay.is_none() && app.accounts.is_empty() {
+            // No account to compose from, and no wizard to add one.
+            app.quit = true;
+        }
+        Ok(app)
+    }
+
+    /// Open the compose screen once an account is available (compose-only mode).
+    fn try_open_compose(&mut self) {
+        if !self.compose_only || self.compose_started || self.accounts.is_empty() {
+            return;
+        }
+        self.compose_started = true;
+        self.compose_new();
+    }
+
+    /// A compose-only session ends when its message is gone.
+    fn exit_compose_only(&mut self) {
+        if self.compose_only && self.compose_started && self.compose.is_none() {
+            self.quit = true;
+        }
     }
 
     /// Construct an app with pre-built account runtimes (used by tests).
@@ -311,6 +342,8 @@ impl App {
             settings_pending: None,
             preferences_pending: None,
             settings_suspended: None,
+            compose_only: false,
+            compose_started: false,
             pending_compose: None,
             password_queue: Vec::new(),
             idle_pending: HashSet::new(),
@@ -649,6 +682,7 @@ impl App {
         }
         if self.compose.is_some() {
             self.handle_compose_key(key);
+            self.exit_compose_only();
             return;
         }
         if self.g_pending {
@@ -1279,6 +1313,7 @@ impl App {
                     } else {
                         self.toast(ToastKind::Warning, "message sent, but no Sent folder found");
                     }
+                    self.exit_compose_only();
                 }
                 Err(error) => {
                     if let Some(compose) = self.compose.as_mut() {
@@ -1387,6 +1422,7 @@ impl App {
                     } else {
                         self.overlay = None;
                     }
+                    self.try_open_compose();
                 }
             }
             (Ok(()), Some(SaveIntent::Settings)) => {
@@ -1871,10 +1907,12 @@ impl App {
                         account.set_password(state.account, password);
                         self.spawn_account_sync(state.account);
                         self.next_password_prompt();
+                        self.try_open_compose();
                     }
                 }
                 Action::CancelOverlay => {
                     self.next_password_prompt();
+                    self.try_open_compose();
                 }
                 action => {
                     let _ = ui::compose::edit_field(&mut state.input, action);
@@ -2080,8 +2118,15 @@ impl App {
             Overlay::Wizard(state) => {
                 self.overlay = Some(Overlay::Wizard(state));
                 self.handle_wizard_key(key);
-                if self.overlay.is_none() && self.settings_suspended.is_some() {
-                    self.resume_settings();
+                if self.overlay.is_none() {
+                    if self.settings_suspended.is_some() {
+                        self.resume_settings();
+                    }
+                    self.try_open_compose();
+                    if self.compose_only && !self.compose_started {
+                        // The wizard was cancelled and there is no account to compose from.
+                        self.quit = true;
+                    }
                 }
             }
         }

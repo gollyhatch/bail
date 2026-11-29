@@ -20,6 +20,8 @@ struct Cli {
 enum Command {
     /// Send a message without starting the TUI; body is read from stdin
     Send(SendArgs),
+    /// Open the compose screen without the mailbox views
+    Compose,
     /// Check configured inboxes and notify about new mail
     Check,
     /// Watch inboxes over IDLE and notify about new mail as it arrives
@@ -117,25 +119,20 @@ fn main() -> ExitCode {
                 }
             };
         }
+        Some(Command::Compose) => {
+            let result = run_tui(&runtime, config, path, true);
+            return match result {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("bail: {error:#}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         None => {}
     }
 
-    let result: anyhow::Result<()> = runtime.block_on(async {
-        let mut terminal = ratatui::init();
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            ratatui::restore();
-            previous(info);
-        }));
-        let outcome = async {
-            let mut app = App::new(config, path.clone()).await?;
-            app.run(&mut terminal).await
-        }
-        .await;
-        ratatui::restore();
-        outcome
-    });
-
+    let result = run_tui(&runtime, config, path, false);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -143,6 +140,33 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn run_tui(
+    runtime: &tokio::runtime::Runtime,
+    config: Config,
+    path: std::path::PathBuf,
+    compose_only: bool,
+) -> anyhow::Result<()> {
+    runtime.block_on(async {
+        let mut terminal = ratatui::init();
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            ratatui::restore();
+            previous(info);
+        }));
+        let outcome = async {
+            let mut app = if compose_only {
+                App::new_compose(config, path.clone()).await?
+            } else {
+                App::new(config, path.clone()).await?
+            };
+            app.run(&mut terminal).await
+        }
+        .await;
+        ratatui::restore();
+        outcome
+    })
 }
 
 #[cfg(test)]
@@ -179,6 +203,18 @@ mod tests {
             panic!("expected watch command");
         };
         assert!(args.daemon);
+    }
+
+    #[test]
+    fn parses_compose_command() {
+        let cli = Cli::try_parse_from(["bail", "compose"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Compose)));
+        let cli = Cli::try_parse_from(["bail", "--config", "/tmp/c.toml", "compose"]).unwrap();
+        assert_eq!(
+            cli.config.as_deref(),
+            Some(std::path::Path::new("/tmp/c.toml"))
+        );
+        assert!(matches!(cli.command, Some(Command::Compose)));
     }
 
     #[test]

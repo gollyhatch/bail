@@ -319,6 +319,50 @@ fn open_account_settings(app: &mut App) {
 }
 
 #[tokio::test]
+async fn compose_command_opens_only_the_compose_screen() {
+    let mut cfg = account_config();
+    cfg.incoming.host = "127.0.0.1".to_string();
+    cfg.incoming.port = 1;
+    cfg.incoming.security = Security::None;
+    let config = Config {
+        accounts: vec![cfg],
+        ..Default::default()
+    };
+    let mut app = App::new_compose(config, "/tmp/bail-compose-test.toml".into())
+        .await
+        .unwrap();
+    assert!(app.compose.is_some(), "compose opens without the list");
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Compose"), "{text}");
+    assert!(!text.contains("Unified Inbox"), "{text}");
+    assert!(!text.contains("No messages"), "{text}");
+    assert!(!text.contains("Second seeded subject"), "{text}");
+
+    press(&mut app, KeyCode::Esc);
+    assert!(app.compose.is_none(), "Esc leaves the compose screen");
+    assert!(app.quit, "compose-only sessions end with the message");
+}
+
+#[tokio::test]
+async fn compose_command_without_accounts_quits_after_the_wizard() {
+    let mut app = App::new_compose(
+        Config::default(),
+        "/tmp/bail-compose-no-accounts.toml".into(),
+    )
+    .await
+    .unwrap();
+    assert!(app.compose.is_none(), "no account, no compose screen");
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Wizard(_))
+    ));
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+    assert!(app.compose.is_none());
+    assert!(app.quit, "an empty compose session does not linger");
+}
+
+#[tokio::test]
 async fn renders_unified_inbox() {
     let mut app = app();
     let text = render(&mut app, 120, 40);

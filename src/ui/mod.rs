@@ -43,6 +43,20 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     // Paint the whole screen with the theme base so no cell falls back to the
     // terminal default (modal interiors, compose footer, gaps).
     frame.render_widget(Paragraph::new("").style(app.theme.styles.base), area);
+    if app.compose_only {
+        // `bail compose`: only the compose screen, no mailbox views or status bar.
+        if app.compose.is_some() {
+            compose::render(app, frame, area);
+        }
+        let status = Rect {
+            y: area.bottom().saturating_sub(1),
+            height: 1,
+            ..area
+        };
+        render_toasts(app, frame, area, status);
+        render_overlay(app, frame, area);
+        return;
+    }
     let [header, body, status] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
