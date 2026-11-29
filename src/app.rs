@@ -3400,6 +3400,12 @@ impl App {
             compose.begin_recipient_edit(kind);
             return;
         }
+        if !ctrl && key.code == KeyCode::Enter {
+            if let Some(ComposeItem::Recipient(kind, index)) = compose.selected_item() {
+                compose.begin_existing_recipient_edit(kind, index);
+            }
+            return;
+        }
         if !ctrl && key.code == KeyCode::Char('x') {
             match compose.selected_item() {
                 Some(ComposeItem::Recipient(kind, index)) => compose.remove_recipient(kind, index),

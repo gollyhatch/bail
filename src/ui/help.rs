@@ -106,6 +106,7 @@ const SECTIONS: &[Section] = &[
             ("b", "add a Bcc recipient"),
             ("a", "attach file"),
             ("j / k", "select a recipient or attachment"),
+            ("Enter", "edit the selected recipient"),
             ("x", "remove the selected recipient or attachment"),
             ("e", "edit message in external editor"),
             ("Ctrl+S", "send message"),

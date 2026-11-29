@@ -48,7 +48,10 @@ pub enum ComposeItem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditTarget {
     Subject,
-    Recipient(RecipientKind),
+    /// Typing a new recipient for `kind`'s list.
+    NewRecipient(RecipientKind),
+    /// Editing recipient `index` of `kind`'s list.
+    Recipient(RecipientKind, usize),
 }
 
 #[derive(Clone, Debug)]
@@ -260,8 +263,20 @@ impl ComposeState {
     /// Start typing a new recipient of `kind` in the recipient list.
     pub fn begin_recipient_edit(&mut self, kind: RecipientKind) {
         self.edit = Some(ComposeEdit {
-            target: EditTarget::Recipient(kind),
+            target: EditTarget::NewRecipient(kind),
             input: TextField::new(String::new()),
+            error: None,
+        });
+    }
+
+    /// Edit an existing recipient in place, prefilled with its current address.
+    pub fn begin_existing_recipient_edit(&mut self, kind: RecipientKind, index: usize) {
+        let Some(address) = self.recipients(kind).get(index).cloned() else {
+            return;
+        };
+        self.edit = Some(ComposeEdit {
+            target: EditTarget::Recipient(kind, index),
+            input: TextField::new(address),
             error: None,
         });
     }
@@ -276,46 +291,108 @@ impl ComposeState {
                 self.subject = TextField::new(edit.input.value.trim().to_string());
                 self.error = None;
             }
-            EditTarget::Recipient(kind) => {
-                let address = edit.input.value.trim().to_string();
-                if address.is_empty() {
-                    self.edit = Some(ComposeEdit {
-                        error: Some("enter an address".to_string()),
-                        ..edit
-                    });
-                } else if address.parse::<lettre::Address>().is_err() {
-                    self.edit = Some(ComposeEdit {
-                        error: Some("not a valid email address".to_string()),
-                        ..edit
-                    });
-                } else {
-                    self.add_recipient(kind, address);
-                }
-            }
+            EditTarget::NewRecipient(kind) => self.commit_recipient(edit, kind, None),
+            EditTarget::Recipient(kind, index) => self.commit_recipient(edit, kind, Some(index)),
         }
+    }
+
+    fn commit_recipient(&mut self, edit: ComposeEdit, kind: RecipientKind, index: Option<usize>) {
+        let address = edit.input.value.trim().to_string();
+        if address.is_empty() {
+            self.edit = Some(ComposeEdit {
+                error: Some("enter an address".to_string()),
+                ..edit
+            });
+            return;
+        }
+        if address.parse::<lettre::Address>().is_err() {
+            self.edit = Some(ComposeEdit {
+                error: Some("not a valid email address".to_string()),
+                ..edit
+            });
+            return;
+        }
+        let outcome = match index {
+            Some(index) => self.set_recipient(kind, index, address),
+            None => {
+                self.add_recipient(kind, address);
+                Ok(())
+            }
+        };
+        if let Err(error) = outcome {
+            self.edit = Some(ComposeEdit {
+                error: Some(error),
+                ..edit
+            });
+        }
+    }
+
+    /// Replace one address of a list, keeping its position.
+    fn set_recipient(
+        &mut self,
+        kind: RecipientKind,
+        index: usize,
+        address: String,
+    ) -> Result<(), String> {
+        let mut list = self.recipients(kind);
+        if index >= list.len() {
+            return Err("recipient not found".to_string());
+        }
+        if list
+            .iter()
+            .enumerate()
+            .any(|(other, existing)| other != index && existing.eq_ignore_ascii_case(&address))
+        {
+            return Err("already in this list".to_string());
+        }
+        list[index] = address;
+        let field = self.recipient_field_mut(kind);
+        field.value = list.join(", ");
+        field.cursor = field.value.len();
+        if let Some(position) = self
+            .recipient_rows()
+            .iter()
+            .enumerate()
+            .filter(|(_, (row_kind, _))| *row_kind == kind)
+            .nth(index)
+            .map(|(position, _)| position)
+        {
+            self.selection = position;
+        }
+        self.error = None;
+        Ok(())
     }
 
     pub fn cancel_edit(&mut self) {
         self.edit = None;
     }
 
-    /// Rows to draw for a recipient edit: the group the address will join.
+    /// Row where the inline recipient editor is drawn, if one is open.
     pub fn recipient_edit_position(&self) -> Option<usize> {
         let edit = self.edit.as_ref()?;
-        let EditTarget::Recipient(kind) = edit.target else {
-            return None;
-        };
-        let rank = |kind: RecipientKind| match kind {
-            RecipientKind::To => 0,
-            RecipientKind::Cc => 1,
-            RecipientKind::Bcc => 2,
-        };
-        Some(
-            self.recipient_rows()
+        match edit.target {
+            EditTarget::NewRecipient(kind) => {
+                let rank = |kind: RecipientKind| match kind {
+                    RecipientKind::To => 0,
+                    RecipientKind::Cc => 1,
+                    RecipientKind::Bcc => 2,
+                };
+                Some(
+                    self.recipient_rows()
+                        .iter()
+                        .filter(|(row_kind, _)| rank(*row_kind) <= rank(kind))
+                        .count(),
+                )
+            }
+            EditTarget::Recipient(kind, index) => self
+                .recipient_rows()
                 .iter()
-                .filter(|(row_kind, _)| rank(*row_kind) <= rank(kind))
-                .count(),
-        )
+                .enumerate()
+                .filter(|(_, (row_kind, _))| *row_kind == kind)
+                .nth(index)
+                .map(|(position, _)| position),
+            EditTarget::Subject => None,
+        }
     }
 
     pub fn draft_message(&self, identity: Identity) -> OutgoingMessage {
@@ -434,10 +511,16 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         "Recipients",
         styles.accent.add_modifier(Modifier::BOLD),
     )));
-    let recipient_edit = compose
-        .edit
-        .as_ref()
-        .filter(|edit| matches!(edit.target, EditTarget::Recipient(_)));
+    let recipient_edit = compose.edit.as_ref().filter(|edit| {
+        matches!(
+            edit.target,
+            EditTarget::NewRecipient(_) | EditTarget::Recipient(_, _)
+        )
+    });
+    let editing_in_place = matches!(
+        compose.edit.as_ref().map(|edit| edit.target),
+        Some(EditTarget::Recipient(_, _))
+    );
     let edit_at = compose.recipient_edit_position();
     if recipient_rows.is_empty() {
         match (edit_at, recipient_edit) {
@@ -453,6 +536,9 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
                 && let Some(edit) = recipient_edit
             {
                 recipient_edit_row(&mut lines, edit, &styles);
+                if editing_in_place {
+                    continue;
+                }
             }
             item_row(
                 &mut lines,
@@ -537,7 +623,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
                 &styles,
             ),
             super::hints::line(
-                "j/k pick · x remove · e edit · Ctrl+S send · Esc leave",
+                "j/k pick · Enter edit · x remove · e edit · Ctrl+S send · Esc leave",
                 &styles,
             ),
         ]
@@ -566,14 +652,15 @@ fn field_spans(field: &TextField, style: Style) -> Vec<Span<'static>> {
     spans
 }
 
-/// Editable row for a new recipient, drawn inside its group.
+/// Editable row for a new or existing recipient, drawn inside its group.
 fn recipient_edit_row(
     lines: &mut Vec<Line<'static>>,
     edit: &ComposeEdit,
     styles: &crate::theme::Styles,
 ) {
-    let EditTarget::Recipient(kind) = edit.target else {
-        return;
+    let kind = match edit.target {
+        EditTarget::NewRecipient(kind) | EditTarget::Recipient(kind, _) => kind,
+        EditTarget::Subject => return,
     };
     let mut spans = vec![Span::styled("  > ", styles.active_selected)];
     spans.extend(field_spans(&edit.input, styles.active_selected));

@@ -707,7 +707,7 @@ async fn compose_recipient_editor_adds_to_cc_and_bcc() {
             .as_ref()
             .and_then(|compose| compose.edit.as_ref())
         {
-            Some(edit) => assert_eq!(edit.target, EditTarget::Recipient(kind)),
+            Some(edit) => assert_eq!(edit.target, EditTarget::NewRecipient(kind)),
             None => panic!("{key} opens the inline recipient editor"),
         }
         assert!(app.overlay.is_none(), "no bottom prompt overlay");
@@ -782,6 +782,118 @@ async fn compose_recipient_editor_draws_inside_its_group() {
     assert!(
         to_row < edit_row && edit_row < hint_row,
         "the Cc editor sits inside the recipient list, not at the bottom: {text}"
+    );
+}
+
+#[tokio::test]
+async fn compose_enter_edits_the_selected_recipient() {
+    use bail::ui::compose::{EditTarget, RecipientKind};
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    for address in ["first@example.org", "second@example.org"] {
+        press(&mut app, KeyCode::Char('t'));
+        for c in address.chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+    }
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.compose.as_ref().unwrap().selection, 0);
+
+    press(&mut app, KeyCode::Enter);
+    match app
+        .compose
+        .as_ref()
+        .and_then(|compose| compose.edit.as_ref())
+    {
+        Some(edit) => {
+            assert_eq!(edit.target, EditTarget::Recipient(RecipientKind::To, 0));
+            assert_eq!(edit.input.value, "first@example.org");
+        }
+        None => panic!("Enter edits the selected recipient"),
+    }
+    let text = render(&mut app, 120, 40);
+    assert_eq!(
+        text.matches("first@example.org").count(),
+        1,
+        "the edited row replaces the static one: {text}"
+    );
+
+    ctrl(&mut app, 'u');
+    for c in "renamed@example.org".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    let compose = app.compose.as_ref().unwrap();
+    assert!(compose.edit.is_none());
+    assert_eq!(compose.to.value, "renamed@example.org, second@example.org");
+    assert_eq!(compose.selection, 0, "cursor stays on the edited row");
+
+    let text = render(&mut app, 120, 40);
+    assert!(!text.contains("first@example.org"), "{text}");
+    let row = text
+        .lines()
+        .find(|line| line.contains("renamed@example.org"))
+        .expect("edited recipient row");
+    assert!(row.contains("to"), "{row:?}");
+}
+
+#[tokio::test]
+async fn compose_recipient_edit_cancel_and_duplicates() {
+    use bail::ui::compose::{EditTarget, RecipientKind};
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    for address in ["first@example.org", "second@example.org"] {
+        press(&mut app, KeyCode::Char('t'));
+        for c in address.chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+    }
+    press(&mut app, KeyCode::Char('k'));
+
+    // Esc keeps the original address.
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "discarded@example.org".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(app.compose.as_ref().unwrap().edit.is_none());
+    assert_eq!(
+        app.compose.as_ref().unwrap().to.value,
+        "first@example.org, second@example.org"
+    );
+
+    // Editing into an address already in the list is rejected in place.
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "second@example.org".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    match app
+        .compose
+        .as_ref()
+        .and_then(|compose| compose.edit.as_ref())
+    {
+        Some(edit) => {
+            assert_eq!(edit.target, EditTarget::Recipient(RecipientKind::To, 0));
+            assert!(
+                edit.error.as_deref() == Some("already in this list"),
+                "{:?}",
+                edit.error
+            );
+        }
+        None => panic!("duplicate edit keeps the editor open"),
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("already in this list"), "{text}");
+    assert_eq!(
+        app.compose.as_ref().unwrap().to.value,
+        "first@example.org, second@example.org"
     );
 }
 

@@ -146,6 +146,7 @@ Press `?` in the app for the searchable help.
 | `t` / `c` / `b` | add a To / Cc / Bcc recipient |
 | `a` | attach file |
 | `j` / `k` | select a recipient or attachment |
+| `Enter` | edit the selected recipient |
 | `x` | remove the selected recipient or attachment |
 | `e` | edit in `$VISUAL`/`$EDITOR` |
 | `Ctrl+S` | send |
