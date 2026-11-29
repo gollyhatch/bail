@@ -4,7 +4,6 @@ use crate::mail::MessageKey;
 pub enum View {
     List,
     Reader(MessageKey),
-    Compose,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

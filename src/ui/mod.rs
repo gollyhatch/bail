@@ -56,9 +56,11 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             app.reader_height = body.height;
             reader::render(app, frame, body);
         }
-        View::Compose => compose::render(app, frame, body),
     }
     render_status(app, frame, status);
+    if app.compose.is_some() {
+        compose::render(app, frame, area);
+    }
     render_toasts(app, frame, area, status);
     render_overlay(app, frame, area);
 }
@@ -142,7 +144,6 @@ fn header_title(app: &App) -> String {
             }
         },
         View::Reader(_) => "Reading".to_string(),
-        View::Compose => "Compose".to_string(),
     }
 }
 
@@ -231,9 +232,6 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
         }
         View::Reader(_) => {
             "j/k scroll · Space/b page · i images · a attach · L links · r/R/f reply · D/e/s/u/M act · c compose · q/h back · ? help"
-        }
-        View::Compose => {
-            "i identity · a add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave"
         }
     };
     let mut spans = Vec::new();

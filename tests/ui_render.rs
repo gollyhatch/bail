@@ -1136,7 +1136,8 @@ async fn mailto_link_opens_compose_with_prefilled_fields() {
     assert!(text.contains("write to Alice"), "{text}");
     press(&mut app, KeyCode::Enter);
 
-    assert!(matches!(app.view, View::Compose));
+    assert!(app.compose.is_some());
+    assert!(matches!(app.view, View::Reader(_)));
     let compose = app.compose.as_ref().expect("compose opened");
     assert_eq!(compose.to.value, "alice@example.com");
     assert_eq!(compose.subject.value, "Hello There");

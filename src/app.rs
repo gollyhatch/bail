@@ -1092,7 +1092,6 @@ impl App {
             } => match result {
                 Ok(()) => {
                     self.compose = None;
-                    self.view = View::List;
                     self.toast(ToastKind::Success, "Message sent");
                     let is_pop3 = self
                         .accounts
@@ -2767,7 +2766,6 @@ impl App {
             draft,
             Vec::new(),
         ));
-        self.view = View::Compose;
     }
 
     fn build_compose_from_message(&mut self, key: &MessageKey, kind: PendingComposeKind) {
@@ -2811,7 +2809,6 @@ impl App {
         }
         if !compose.body_has_changes() {
             self.compose = None;
-            self.view = View::List;
             return;
         }
         let Some(runtime) = self.accounts.get(compose.account) else {
@@ -2851,7 +2848,6 @@ impl App {
         let mail = runtime.mail.clone();
         let account = compose.account;
         self.compose = None;
-        self.view = View::List;
         accounts::spawn_draft_append(&self.events_tx, account, mail, folder, raw);
         self.toast(ToastKind::Info, "saving draft…");
     }
