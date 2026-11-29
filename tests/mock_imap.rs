@@ -507,10 +507,12 @@ async fn watch_rescans_inbox_after_idle_activity() {
     let cache_path = dir.path().join("check-seen.json");
     let notifier = Arc::new(RecordingNotifier::default());
     let worker_notifier = notifier.clone();
+    let mail = bail::accounts::build_mail(0, &account_cfg, "secret");
     let worker = tokio::spawn(async move {
         bail::watch::watch_account(
-            0,
             &account_cfg,
+            "secret",
+            mail,
             50,
             &cache,
             &cache_path,

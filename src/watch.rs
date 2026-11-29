@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -106,6 +107,100 @@ impl Notifier for DesktopNotifier {
     }
 }
 
+/// Apply an action chosen on a desktop notification to a single message.
+pub async fn run_notification_action(
+    mail: &dyn MailAccount,
+    folder: &str,
+    uid: u32,
+    action: &str,
+    archive: Option<&str>,
+) -> Result<(), String> {
+    match action {
+        "mark-read" => mail
+            .set_flags(folder, uid, &[crate::mail::Flag::Seen], &[])
+            .await
+            .map_err(|error| error.to_string()),
+        "archive" => {
+            let dest = archive.ok_or_else(|| "no archive folder configured".to_string())?;
+            mail.move_message(folder, uid, dest)
+                .await
+                .map_err(|error| error.to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Desktop notifications that can mark a message read or archive it.
+pub struct WatchNotifier {
+    pub mail: Arc<dyn MailAccount>,
+    pub archive: Option<String>,
+}
+
+#[async_trait::async_trait]
+impl Notifier for WatchNotifier {
+    async fn notify(&self, account: &AccountConfig, envelope: &Envelope) -> Result<(), String> {
+        let subject = display_subject(envelope).to_string();
+        let summary = format!("New mail: {subject}");
+        let body = format!("{} · {}", envelope.sender(), account.name);
+        println!(
+            "New mail: {subject} — {} ({})",
+            envelope.sender(),
+            account.name
+        );
+        let uid = envelope.uid;
+        let folder = "INBOX".to_string();
+        let mail = self.mail.clone();
+        let archive = self.archive.clone();
+        // `wait_for_action` blocks, so it runs on a blocking thread. The handle
+        // captured here lets that closure queue the action on the async side.
+        let runtime = tokio::runtime::Handle::current();
+        let (shown_tx, shown_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+        tokio::task::spawn_blocking(move || {
+            let mut notification = notify_rust::Notification::new();
+            notification
+                .appname("bail")
+                .summary(&summary)
+                .body(&body)
+                .icon("mail-unread")
+                .action("mark-read", "Mark read");
+            if archive.is_some() {
+                notification.action("archive", "Archive");
+            }
+            let handle = match notification.show() {
+                Ok(handle) => handle,
+                Err(error) => {
+                    let _ = shown_tx.send(Err(format!("notification failed: {error}")));
+                    return;
+                }
+            };
+            let _ = shown_tx.send(Ok(()));
+            handle.wait_for_action(move |action| {
+                let action = action.to_string();
+                let mail = mail.clone();
+                let archive = archive.clone();
+                let folder = folder.clone();
+                let runtime = runtime.clone();
+                runtime.spawn(async move {
+                    if let Err(error) = run_notification_action(
+                        mail.as_ref(),
+                        &folder,
+                        uid,
+                        &action,
+                        archive.as_deref(),
+                    )
+                    .await
+                    {
+                        tracing::warn!("notification action failed: {error}");
+                    }
+                });
+            });
+        });
+        shown_rx
+            .await
+            .map_err(|_| "notification task failed".to_string())?
+    }
+}
+
 /// Envelopes the cache has not reported yet, oldest first.
 pub fn pending<'a>(
     cache: &SeenCache,
@@ -177,18 +272,17 @@ enum IdleEnd {
 
 /// Keep one account watched: IDLE when possible, polling otherwise.
 pub async fn watch_account(
-    index: AccountId,
     account: &AccountConfig,
+    password: &str,
+    mail: Arc<dyn MailAccount>,
     page_size: usize,
     cache: &Mutex<SeenCache>,
     cache_path: &Path,
     notifier: &dyn Notifier,
 ) -> Result<(), String> {
-    let password = crate::config::resolve_password(account).await?;
     if password.is_empty() {
         return Err("incoming password is empty".to_string());
     }
-    let mail = crate::accounts::build_mail(index, account, &password);
     if account.incoming.protocol == IncomingProtocol::Pop3 {
         poll(
             account,
@@ -203,7 +297,7 @@ pub async fn watch_account(
     loop {
         match idle_until_change(
             account,
-            &password,
+            password,
             mail.as_ref(),
             page_size,
             cache,
@@ -320,24 +414,49 @@ pub async fn run(config: &Config) -> Result<(), String> {
     }
     let path = cache_path()?;
     let cache = Mutex::new(load_cache(&path)?);
-    let notifier = DesktopNotifier;
-    let watchable: Vec<(AccountId, &AccountConfig)> = config
-        .accounts
-        .iter()
-        .enumerate()
-        .filter(|(_, account)| {
-            !account.incoming_password().is_empty() || account.password_command.is_some()
-        })
-        .collect();
+    let mut watchable: Vec<(AccountId, &AccountConfig, String)> = Vec::new();
+    for (index, account) in config.accounts.iter().enumerate() {
+        if account.incoming_password().is_empty() && account.password_command.is_none() {
+            continue;
+        }
+        match crate::config::resolve_password(account).await {
+            Ok(password) if !password.is_empty() => watchable.push((index, account, password)),
+            Ok(_) => tracing::error!(account = %account.name, "incoming password is empty"),
+            Err(error) => tracing::error!(account = %account.name, "watch: {error}"),
+        }
+    }
     if watchable.is_empty() {
         return Err("no accounts have an incoming password".to_string());
     }
-    for (_, account) in &watchable {
+    for (_, account, _) in &watchable {
         tracing::info!(account = %account.name, "watching INBOX");
     }
-    let workers = watchable.iter().map(|(index, account)| {
-        watch_account(*index, account, config.page_size, &cache, &path, &notifier)
-    });
+    let mails: Vec<Arc<dyn MailAccount>> = watchable
+        .iter()
+        .map(|(index, account, password)| crate::accounts::build_mail(*index, account, password))
+        .collect();
+    let notifiers: Vec<WatchNotifier> = watchable
+        .iter()
+        .enumerate()
+        .map(|(slot, (_, account, _))| WatchNotifier {
+            mail: mails[slot].clone(),
+            archive: account.archive_folder.clone(),
+        })
+        .collect();
+    let workers = watchable
+        .iter()
+        .enumerate()
+        .map(|(slot, (_, account, password))| {
+            watch_account(
+                account,
+                password,
+                mails[slot].clone(),
+                config.page_size,
+                &cache,
+                &path,
+                &notifiers[slot],
+            )
+        });
     for result in futures_util::future::join_all(workers).await {
         if let Err(error) = result {
             tracing::error!("watch stopped: {error}");
@@ -451,6 +570,16 @@ mod tests {
 
     struct FakeMail {
         envelopes: Vec<Envelope>,
+        actions: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl FakeMail {
+        fn new(envelopes: Vec<Envelope>) -> Self {
+            Self {
+                envelopes,
+                actions: std::sync::Mutex::new(Vec::new()),
+            }
+        }
     }
 
     #[async_trait::async_trait]
@@ -483,25 +612,30 @@ mod tests {
 
         async fn set_flags(
             &self,
-            _folder: &str,
-            _uid: u32,
-            _add: &[crate::mail::Flag],
-            _remove: &[crate::mail::Flag],
+            folder: &str,
+            uid: u32,
+            add: &[crate::mail::Flag],
+            remove: &[crate::mail::Flag],
         ) -> Result<(), crate::mail::MailError> {
-            Err(crate::mail::MailError::Unsupported(
-                "not used by watch".to_string(),
-            ))
+            self.actions.lock().unwrap().push(format!(
+                "flags {folder} {uid} +{} -{}",
+                add.len(),
+                remove.len()
+            ));
+            Ok(())
         }
 
         async fn move_message(
             &self,
-            _folder: &str,
-            _uid: u32,
-            _dest: &str,
+            folder: &str,
+            uid: u32,
+            dest: &str,
         ) -> Result<(), crate::mail::MailError> {
-            Err(crate::mail::MailError::Unsupported(
-                "not used by watch".to_string(),
-            ))
+            self.actions
+                .lock()
+                .unwrap()
+                .push(format!("move {folder} {uid} {dest}"));
+            Ok(())
         }
 
         async fn delete_permanently(
@@ -548,9 +682,7 @@ mod tests {
     #[tokio::test]
     async fn scan_notifies_each_new_message_once() {
         let account = account("one", "first@example.com");
-        let mail = FakeMail {
-            envelopes: vec![envelope(1, "newest"), envelope(2, "oldest")],
-        };
+        let mail = FakeMail::new(vec![envelope(1, "newest"), envelope(2, "oldest")]);
         let notifier = Recording::default();
         let mut cache = SeenCache::default();
         assert_eq!(
@@ -575,9 +707,7 @@ mod tests {
     #[tokio::test]
     async fn failed_notifications_are_retried() {
         let account = account("one", "first@example.com");
-        let mail = FakeMail {
-            envelopes: vec![envelope(1, "subject")],
-        };
+        let mail = FakeMail::new(vec![envelope(1, "subject")]);
         let mut cache = SeenCache::default();
         assert!(
             scan(&account, &mail, 10, &mut cache, &Refusing)
@@ -591,6 +721,37 @@ mod tests {
                 .await
                 .unwrap(),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn notification_actions_update_the_mailbox() {
+        let mail = FakeMail::new(Vec::new());
+        run_notification_action(&mail, "INBOX", 7, "mark-read", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            *mail.actions.lock().unwrap(),
+            ["flags INBOX 7 +1 -0".to_string()]
+        );
+        run_notification_action(&mail, "INBOX", 7, "archive", Some("Archive"))
+            .await
+            .unwrap();
+        assert_eq!(
+            mail.actions.lock().unwrap().last().map(String::as_str),
+            Some("move INBOX 7 Archive")
+        );
+        let error = run_notification_action(&mail, "INBOX", 7, "archive", None)
+            .await
+            .unwrap_err();
+        assert!(error.contains("no archive folder"), "{error}");
+        run_notification_action(&mail, "INBOX", 7, "__closed", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            mail.actions.lock().unwrap().len(),
+            2,
+            "dismissals do not touch the mailbox"
         );
     }
 }
