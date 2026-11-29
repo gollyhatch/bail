@@ -38,7 +38,7 @@ bail watch [-d|--daemon]          # watch inboxes and notify as mail arrives
 printf 'Body text\n' | bail send -t you@example.org -s 'Hello' -f me@example.com
 ```
 
-`check` and `watch` share a cache of already-reported messages (`$XDG_CACHE_HOME/bail/check-seen.json`), so a message is reported once. `watch -d` re-launches itself detached in its own process group and prints the child PID. IMAP accounts use IDLE with a 29 minute refresh, reconnect after 30 seconds, and fall back to polling every 60 seconds; POP3 accounts always poll every 60 seconds. Notifications from `watch` carry **Mark read** and **Archive** actions (archive needs `archive_folder`).
+`check` and `watch` share a TOML cache of already-reported messages (`$XDG_CACHE_HOME/bail/check-seen.toml`), so a message is reported once. `watch -d` re-launches itself detached in its own process group and prints the child PID. IMAP accounts use IDLE with a 29 minute refresh, reconnect after 30 seconds, and fall back to polling every 60 seconds; POP3 accounts always poll every 60 seconds. Notifications from `watch` carry **Mark read** and **Archive** actions (archive needs `archive_folder`).
 
 Set `BAIL_NO_NOTIFY=1` to keep the stdout output (`New mail: …`) but skip desktop notifications entirely — useful for scripts, `watch --daemon`, or desktops without a notification daemon.
 

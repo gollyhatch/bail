@@ -504,7 +504,7 @@ async fn watch_rescans_inbox_after_idle_activity() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
-    let cache_path = dir.path().join("check-seen.json");
+    let cache_path = dir.path().join("check-seen.toml");
     let notifier = Arc::new(RecordingNotifier::default());
     let worker_notifier = notifier.clone();
     let mail = bail::accounts::build_mail(0, &account_cfg, "secret");
@@ -661,6 +661,14 @@ username = "me@example.com"
         stdout.contains("New mail: Second seeded subject"),
         "{stdout}"
     );
+    let cache = std::fs::read_to_string(
+        dir.path()
+            .join("cache")
+            .join("bail")
+            .join("check-seen.toml"),
+    )
+    .expect("the run writes a TOML cache");
+    assert!(cache.contains("seen = ["), "{cache}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

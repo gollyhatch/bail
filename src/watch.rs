@@ -24,12 +24,12 @@ pub struct SeenCache {
 
 pub fn cache_path() -> Result<PathBuf, String> {
     let dir = dirs::cache_dir().ok_or_else(|| "cannot locate XDG cache directory".to_string())?;
-    Ok(dir.join("bail").join("check-seen.json"))
+    Ok(dir.join("bail").join("check-seen.toml"))
 }
 
 pub fn load_cache(path: &Path) -> Result<SeenCache, String> {
-    match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
+    match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text)
             .map_err(|error| format!("cannot parse {}: {error}", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(SeenCache::default()),
         Err(error) => Err(format!("cannot read {}: {error}", path.display())),
@@ -41,10 +41,10 @@ pub fn save_cache(path: &Path, cache: &SeenCache) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
     }
-    let bytes = serde_json::to_vec_pretty(cache)
+    let text = toml::to_string_pretty(cache)
         .map_err(|error| format!("cannot serialize seen-mail cache: {error}"))?;
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)
+    std::fs::write(&tmp, text)
         .map_err(|error| format!("cannot write {}: {error}", tmp.display()))?;
     std::fs::rename(&tmp, path)
         .map_err(|error| format!("cannot replace {}: {error}", path.display()))?;
@@ -541,11 +541,21 @@ mod tests {
     #[test]
     fn seen_cache_roundtrips() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested").join("check-seen.json");
+        let path = dir.path().join("nested").join("check-seen.toml");
+        let account = account("one", "first@example.com");
+        let mut envelope = envelope(7, "subject");
         let mut cache = SeenCache::default();
         cache.seen.insert("one".to_string());
         cache.seen.insert("two".to_string());
+        cache.seen.insert(mail_key(&account, &envelope));
+        envelope.uidl = Some("stable".to_string());
+        cache.seen.insert(mail_key(&account, &envelope));
         save_cache(&path, &cache).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("seen = ["),
+            "TOML table with an array: {text}"
+        );
         let loaded = load_cache(&path).unwrap();
         assert_eq!(loaded.seen, cache.seen);
     }
