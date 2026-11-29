@@ -179,6 +179,30 @@ async fn handle(
             );
         } else if upper.starts_with("UID SEARCH") {
             response.extend_from_slice(b"* SEARCH 1 2\r\n");
+        } else if upper.starts_with("FETCH") {
+            let headers_only = upper.contains("BODY.PEEK[HEADER]");
+            let exists = 2;
+            let range = rest
+                .split_whitespace()
+                .skip_while(|token| !token.eq_ignore_ascii_case("FETCH"))
+                .nth(1)
+                .unwrap_or("1:*");
+            let (start, end) = range
+                .split_once(':')
+                .map(|(start, end)| {
+                    (
+                        start.parse::<u32>().unwrap_or(1),
+                        if end == "*" {
+                            exists
+                        } else {
+                            end.parse::<u32>().unwrap_or(exists)
+                        },
+                    )
+                })
+                .unwrap_or((1, exists));
+            for sequence in start..=end {
+                response.extend_from_slice(&fetch_response(sequence, headers_only).await);
+            }
         } else if upper.starts_with("UID FETCH") {
             let headers_only = upper.contains("BODY.PEEK[HEADER]");
             let uids: Vec<u32> = rest

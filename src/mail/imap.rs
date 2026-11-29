@@ -85,6 +85,7 @@ pub struct ImapAccount {
 struct ImapState {
     session: Option<Session<NetStream>>,
     selected: Option<String>,
+    selected_exists: u32,
     supports_move: bool,
     supports_uidplus: bool,
 }
@@ -218,6 +219,7 @@ impl ImapAccount {
             state: tokio::sync::Mutex::new(ImapState {
                 session: None,
                 selected: None,
+                selected_exists: 0,
                 supports_move: false,
                 supports_uidplus: false,
             }),
@@ -237,6 +239,7 @@ impl ImapAccount {
         state.supports_move = caps.has_str("MOVE");
         state.supports_uidplus = caps.has_str("UIDPLUS");
         state.selected = None;
+        state.selected_exists = 0;
         state.session = Some(session);
         Ok(())
     }
@@ -254,13 +257,21 @@ impl ImapAccount {
         if state.selected.as_deref() == Some(folder) {
             return Ok(());
         }
-        let session = state
+        Self::select_fresh(state, folder).await?;
+        Ok(())
+    }
+
+    async fn select_fresh(state: &mut ImapState, folder: &str) -> Result<u32, MailError> {
+        let mailbox = state
             .session
             .as_mut()
-            .ok_or_else(|| MailError::Io("not connected".to_string()))?;
-        session.select(folder).await.map_err(map_error)?;
+            .ok_or_else(|| MailError::Io("not connected".to_string()))?
+            .select(folder)
+            .await
+            .map_err(map_error)?;
         state.selected = Some(folder.to_string());
-        Ok(())
+        state.selected_exists = mailbox.exists;
+        Ok(mailbox.exists)
     }
 
     async fn do_list_folders(&self, state: &mut ImapState) -> Result<Vec<Folder>, MailError> {
@@ -329,34 +340,21 @@ impl ImapAccount {
         limit: usize,
     ) -> Result<Vec<Envelope>, MailError> {
         self.ensure_connected(state).await?;
-        Self::select(state, folder).await?;
-        let session = state
-            .session
-            .as_mut()
-            .ok_or_else(|| MailError::Io("not connected".to_string()))?;
-        let mut uids: Vec<u32> = session
-            .uid_search("ALL")
-            .await
-            .map_err(map_error)?
-            .into_iter()
-            .collect();
-        uids.sort_unstable();
-        if uids.is_empty() || limit == 0 {
+        // Use the message count from SELECT and fetch the last sequence range
+        // directly. This avoids downloading every UID from large mailboxes.
+        let total = Self::select_fresh(state, folder).await?;
+        if total == 0 || limit == 0 {
             return Ok(Vec::new());
         }
-        let start = uids.len().saturating_sub(limit);
-        let set = uids[start..]
-            .iter()
-            .map(|u| u.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
+        let start = total.saturating_sub(limit as u32) + 1;
+        let set = format!("{start}:*");
         let fetched: Vec<Fetch> = {
             let session = state
                 .session
                 .as_mut()
                 .ok_or_else(|| MailError::Io("not connected".to_string()))?;
             let stream = session
-                .uid_fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])")
+                .fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])")
                 .await
                 .map_err(map_error)?;
             stream.try_collect().await.map_err(map_error)?

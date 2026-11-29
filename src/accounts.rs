@@ -84,19 +84,7 @@ pub fn build_mail(id: AccountId, cfg: &AccountConfig, password: &str) -> Arc<dyn
     }
 }
 
-pub fn spawn_folders(
-    tx: &UnboundedSender<AppEvent>,
-    account: AccountId,
-    mail: Arc<dyn MailAccount>,
-) {
-    let tx = tx.clone();
-    tokio::spawn(async move {
-        let result = mail.list_folders().await.map_err(|e| e.to_string());
-        let _ = tx.send(AppEvent::Folders { account, result });
-    });
-}
-
-pub fn spawn_inbox(
+pub fn spawn_initial_sync(
     tx: &UnboundedSender<AppEvent>,
     account: AccountId,
     mail: Arc<dyn MailAccount>,
@@ -104,11 +92,24 @@ pub fn spawn_inbox(
 ) {
     let tx = tx.clone();
     tokio::spawn(async move {
-        let result = mail
+        let inbox = mail
             .fetch_envelopes("INBOX", limit)
             .await
             .map_err(|e| e.to_string());
-        let _ = tx.send(AppEvent::Inbox { account, result });
+        if tx
+            .send(AppEvent::Inbox {
+                account,
+                result: inbox,
+            })
+            .is_err()
+        {
+            return;
+        }
+        let folders = mail.list_folders().await.map_err(|e| e.to_string());
+        let _ = tx.send(AppEvent::Folders {
+            account,
+            result: folders,
+        });
     });
 }
 

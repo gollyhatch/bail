@@ -316,9 +316,7 @@ impl App {
             account.status = AccountStatus::Connecting;
         }
         let mail = account.mail.clone();
-        accounts::spawn_folders(&self.events_tx, idx, mail.clone());
-        accounts::spawn_inbox(&self.events_tx, idx, mail, self.config.page_size);
-        self.ensure_idle(idx);
+        accounts::spawn_initial_sync(&self.events_tx, idx, mail, self.config.page_size);
     }
 
     fn ensure_idle(&mut self, idx: usize) {
@@ -360,8 +358,7 @@ impl App {
         };
         runtime.syncing = true;
         let mail = runtime.mail.clone();
-        accounts::spawn_folders(&self.events_tx, account, mail.clone());
-        accounts::spawn_inbox(&self.events_tx, account, mail, self.config.page_size);
+        accounts::spawn_initial_sync(&self.events_tx, account, mail, self.config.page_size);
         if let Some((open_account, folder)) = self.selected_folder.clone()
             && open_account == account
         {
@@ -922,8 +919,7 @@ impl App {
             }
             self.accounts[idx].syncing = true;
             let mail = self.accounts[idx].mail.clone();
-            accounts::spawn_folders(&self.events_tx, idx, mail.clone());
-            accounts::spawn_inbox(&self.events_tx, idx, mail, limit);
+            accounts::spawn_initial_sync(&self.events_tx, idx, mail, limit);
         }
         if let Some((account, folder)) = self.selected_folder.clone() {
             self.folder_cache.remove(&(account, folder.clone()));
@@ -955,6 +951,7 @@ impl App {
             }
             AppEvent::Folders { account, result } => match result {
                 Ok(folders) => {
+                    self.ensure_idle(account);
                     let keep_previous = self
                         .accounts
                         .get(account)
@@ -991,6 +988,7 @@ impl App {
             },
             AppEvent::Inbox { account, result } => match result {
                 Ok(envelopes) => {
+                    self.ensure_idle(account);
                     if let Some(runtime) = self.accounts.get_mut(account) {
                         runtime.inbox = envelopes;
                         runtime.syncing = false;
