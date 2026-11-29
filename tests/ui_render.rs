@@ -952,8 +952,20 @@ async fn compose_selection_walks_recipients_and_attachments() {
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(
         app.compose.as_ref().unwrap().selection,
+        1,
+        "j stops at the last row instead of wrapping"
+    );
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(
+        app.compose.as_ref().unwrap().selection,
         0,
-        "wraps to the To"
+        "k moves up to the recipient"
+    );
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(
+        app.compose.as_ref().unwrap().selection,
+        0,
+        "k stops at the first row instead of wrapping"
     );
     press(&mut app, KeyCode::Char('x'));
     let compose = app.compose.as_ref().unwrap();

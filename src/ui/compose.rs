@@ -194,16 +194,17 @@ impl ComposeState {
         }
     }
 
-    /// Move the cursor through recipients and attachments, wrapping at the ends.
+    /// Move the cursor through recipients and attachments, stopping at the ends.
     pub fn move_selection(&mut self, down: bool) {
         let count = self.item_count();
         if count == 0 {
+            self.selection = 0;
             return;
         }
         self.selection = if down {
-            (self.selection + 1) % count
+            (self.selection + 1).min(count - 1)
         } else {
-            (self.selection + count - 1) % count
+            self.selection.saturating_sub(1)
         };
     }
 
