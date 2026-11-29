@@ -39,7 +39,7 @@ bail watch [-d|--daemon]          # watch inboxes and notify as mail arrives
 printf 'Body text\n' | bail send -t you@example.org -s 'Hello' -f me@example.com
 ```
 
-`bail compose` skips the mailbox entirely: no header, message list, or loading state, just the compose screen using the default identity of the first account. `-t/--to` (repeatable) prefills the recipients and `-s/--subject` the subject; the body is written in the editor. Sending (`Ctrl+S`) or leaving (`Esc`/`q`, which saves a draft when the body changed) ends the session. With no account configured it opens the account wizard and exits if that is cancelled.
+`bail compose` skips the mailbox entirely: no header, message list, or loading state, just the compose screen using the default identity of the first account. `-t/--to` (repeatable) prefills the recipients and `-s/--subject` the subject; recipients can also be added in the screen with `t`/`c`/`b`, and the body is written in the editor. Sending (`Ctrl+S`) or leaving (`Esc`/`q`, which saves a draft when the body changed) ends the session. With no account configured it opens the account wizard and exits if that is cancelled.
 
 `check` and `watch` share a TOML cache of already-reported messages (`$XDG_CACHE_HOME/bail/check-seen.toml`), so a message is reported once. `watch -d` re-launches itself detached in its own process group and prints the child PID. IMAP accounts use IDLE with a 29 minute refresh, reconnect after 30 seconds, and fall back to polling every 60 seconds; POP3 accounts always poll every 60 seconds. Notifications from `watch` carry **Mark read** and **Archive** actions (archive needs `archive_folder`).
 
@@ -141,8 +141,10 @@ Press `?` in the app for the searchable help.
 | Compose | |
 |---|---|
 | `i` | change sender identity |
+| `t` / `c` / `b` | add a To / Cc / Bcc recipient |
 | `a` | attach file |
-| `x`, `j`/`k` | remove / select attachment |
+| `j` / `k` | select a recipient or attachment |
+| `x` | remove the selected recipient or attachment |
 | `e` | edit in `$VISUAL`/`$EDITOR` |
 | `Ctrl+S` | send |
 | `Esc` `q` `Ctrl+Q` `Ctrl+C` | leave; body edits are saved as a draft |

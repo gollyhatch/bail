@@ -28,6 +28,7 @@ use crate::state::{
 use crate::theme::AppTheme;
 use crate::ui;
 use crate::ui::account_settings::AccountSettingsState;
+use crate::ui::compose::{ComposeItem, RecipientKind};
 use crate::ui::settings::SettingsState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -664,6 +665,7 @@ impl App {
         compose.subject = TextField::new(draft.subject);
         compose.body = draft.body;
         compose.attachments = attachments;
+        compose.selection = 0;
         compose.error = None;
         Ok(())
     }
@@ -2004,6 +2006,25 @@ impl App {
                     }
                 }
             }
+            Overlay::Recipient(mut state) => match keys::text_prompt_action(&key) {
+                Action::Confirm => {
+                    let address = state.input.value.trim().to_string();
+                    if address.is_empty() {
+                        state.error = Some("enter an address".to_string());
+                        self.overlay = Some(Overlay::Recipient(state));
+                    } else if address.parse::<lettre::Address>().is_err() {
+                        state.error = Some("not a valid email address".to_string());
+                        self.overlay = Some(Overlay::Recipient(state));
+                    } else if let Some(compose) = self.compose.as_mut() {
+                        compose.add_recipient(state.kind, address);
+                    }
+                }
+                Action::CancelOverlay => {}
+                action => {
+                    let _ = ui::compose::edit_field(&mut state.input, action);
+                    self.overlay = Some(Overlay::Recipient(state));
+                }
+            },
             Overlay::AttachmentPicker(mut state) => match keys::attachment_action(&key) {
                 Action::MoveDown => {
                     if !state.names.is_empty() {
@@ -3369,30 +3390,33 @@ impl App {
             ));
             return;
         }
+        if !ctrl && let KeyCode::Char(kind @ ('t' | 'c' | 'b')) = key.code {
+            let kind = match kind {
+                't' => RecipientKind::To,
+                'c' => RecipientKind::Cc,
+                _ => RecipientKind::Bcc,
+            };
+            self.overlay = Some(Overlay::Recipient(crate::state::RecipientPrompt {
+                kind,
+                input: TextField::new(String::new()),
+                error: None,
+            }));
+            return;
+        }
         if !ctrl && key.code == KeyCode::Char('x') {
-            if !compose.attachments.is_empty() {
-                let index = compose.attachment_sel.min(compose.attachments.len() - 1);
-                compose.attachments.remove(index);
-                if !compose.attachments.is_empty() {
-                    compose.attachment_sel =
-                        compose.attachment_sel.min(compose.attachments.len() - 1);
-                } else {
-                    compose.attachment_sel = 0;
-                }
+            match compose.selected_item() {
+                Some(ComposeItem::Recipient(kind, index)) => compose.remove_recipient(kind, index),
+                Some(ComposeItem::Attachment(index)) => compose.remove_attachment(index),
+                None => {}
             }
             return;
         }
         if !ctrl && matches!(key.code, KeyCode::Char('j') | KeyCode::Down) {
-            if !compose.attachments.is_empty() {
-                compose.attachment_sel = (compose.attachment_sel + 1) % compose.attachments.len();
-            }
+            compose.move_selection(true);
             return;
         }
         if !ctrl && matches!(key.code, KeyCode::Char('k') | KeyCode::Up) {
-            if !compose.attachments.is_empty() {
-                compose.attachment_sel = (compose.attachment_sel + compose.attachments.len() - 1)
-                    % compose.attachments.len();
-            }
+            compose.move_selection(false);
             return;
         }
         if !ctrl && key.code == KeyCode::Char('i') {
@@ -3481,6 +3505,7 @@ impl App {
             return Err("attachments exceed 25 MiB in total".to_string());
         }
         compose.attachments.push(path);
+        compose.selection = compose.recipient_rows().len() + compose.attachments.len() - 1;
         Ok(())
     }
 

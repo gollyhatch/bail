@@ -11,6 +11,39 @@ use crate::config::Identity;
 use crate::mail::{ComposeDraft, OutgoingMessage};
 use crate::state::TextField;
 
+/// Address list a recipient is added to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecipientKind {
+    To,
+    Cc,
+    Bcc,
+}
+
+impl RecipientKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            RecipientKind::To => "To",
+            RecipientKind::Cc => "Cc",
+            RecipientKind::Bcc => "Bcc",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RecipientKind::To => "to",
+            RecipientKind::Cc => "cc",
+            RecipientKind::Bcc => "bcc",
+        }
+    }
+}
+
+/// Selectable row of the compose summary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComposeItem {
+    Recipient(RecipientKind, usize),
+    Attachment(usize),
+}
+
 pub struct ComposeState {
     pub account: usize,
     pub identity_idx: usize,
@@ -22,7 +55,8 @@ pub struct ComposeState {
     pub subject: TextField,
     pub body: String,
     pub attachments: Vec<PathBuf>,
-    pub attachment_sel: usize,
+    /// Cursor over recipients (To, Cc, Bcc) followed by attachments.
+    pub selection: usize,
     pub in_reply_to: Vec<String>,
     pub references: Vec<String>,
     pub sending: bool,
@@ -64,7 +98,7 @@ impl ComposeState {
             subject: TextField::new(draft.subject),
             body: body.clone(),
             attachments,
-            attachment_sel: 0,
+            selection: 0,
             in_reply_to: draft.in_reply_to.into_iter().collect(),
             references: draft.references,
             sending: false,
@@ -79,6 +113,122 @@ impl ComposeState {
 
     pub fn body_text(&self) -> &str {
         &self.body
+    }
+
+    fn recipient_field(&self, kind: RecipientKind) -> &TextField {
+        match kind {
+            RecipientKind::To => &self.to,
+            RecipientKind::Cc => &self.cc,
+            RecipientKind::Bcc => &self.bcc,
+        }
+    }
+
+    fn recipient_field_mut(&mut self, kind: RecipientKind) -> &mut TextField {
+        match kind {
+            RecipientKind::To => &mut self.to,
+            RecipientKind::Cc => &mut self.cc,
+            RecipientKind::Bcc => &mut self.bcc,
+        }
+    }
+
+    pub fn recipients(&self, kind: RecipientKind) -> Vec<String> {
+        crate::state::split_recipients(&self.recipient_field(kind).value)
+    }
+
+    /// Recipients in display order: every To entry, then Cc, then Bcc.
+    pub fn recipient_rows(&self) -> Vec<(RecipientKind, String)> {
+        let mut rows = Vec::new();
+        for kind in [RecipientKind::To, RecipientKind::Cc, RecipientKind::Bcc] {
+            for address in self.recipients(kind) {
+                rows.push((kind, address));
+            }
+        }
+        rows
+    }
+
+    pub fn item_count(&self) -> usize {
+        self.recipient_rows().len() + self.attachments.len()
+    }
+
+    /// Which row the cursor is on, if any.
+    pub fn selected_item(&self) -> Option<ComposeItem> {
+        let recipients = self.recipient_rows();
+        if self.selection < recipients.len() {
+            let (kind, _) = &recipients[self.selection];
+            let index = recipients[..self.selection]
+                .iter()
+                .filter(|(other, _)| other == kind)
+                .count();
+            return Some(ComposeItem::Recipient(*kind, index));
+        }
+        let index = self.selection - recipients.len();
+        (index < self.attachments.len()).then_some(ComposeItem::Attachment(index))
+    }
+
+    fn clamp_selection(&mut self) {
+        let count = self.item_count();
+        if count == 0 {
+            self.selection = 0;
+        } else if self.selection >= count {
+            self.selection = count - 1;
+        }
+    }
+
+    /// Move the cursor through recipients and attachments, wrapping at the ends.
+    pub fn move_selection(&mut self, down: bool) {
+        let count = self.item_count();
+        if count == 0 {
+            return;
+        }
+        self.selection = if down {
+            (self.selection + 1) % count
+        } else {
+            (self.selection + count - 1) % count
+        };
+    }
+
+    /// Append a recipient to one of the address lists and select its row.
+    pub fn add_recipient(&mut self, kind: RecipientKind, address: String) {
+        let mut list = self.recipients(kind);
+        if !list
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&address))
+        {
+            list.push(address.clone());
+            let field = self.recipient_field_mut(kind);
+            field.value = list.join(", ");
+            field.cursor = field.value.len();
+        }
+        if let Some(index) = self
+            .recipient_rows()
+            .iter()
+            .position(|(row_kind, row)| *row_kind == kind && row.eq_ignore_ascii_case(&address))
+        {
+            self.selection = index;
+        }
+        self.error = None;
+    }
+
+    /// Remove one address from a list, re-serializing the field.
+    pub fn remove_recipient(&mut self, kind: RecipientKind, index: usize) {
+        let mut list = self.recipients(kind);
+        if index >= list.len() {
+            return;
+        }
+        list.remove(index);
+        let field = self.recipient_field_mut(kind);
+        field.value = list.join(", ");
+        field.cursor = field.value.len();
+        self.clamp_selection();
+    }
+
+    /// Remove the attachment at `index`.
+    pub fn remove_attachment(&mut self, index: usize) {
+        if index >= self.attachments.len() {
+            return;
+        }
+        self.attachments.remove(index);
+        self.clamp_selection();
     }
 
     pub fn draft_message(&self, identity: Identity) -> OutgoingMessage {
@@ -109,7 +259,7 @@ impl ComposeState {
             }
         }
         if message.to.is_empty() && message.cc.is_empty() && message.bcc.is_empty() {
-            return Err("add at least one recipient with e".to_string());
+            return Err("add at least one recipient with t, c, or b".to_string());
         }
         if message.subject.contains('\r') || message.subject.contains('\n') {
             return Err("subject has a line break".to_string());
@@ -136,7 +286,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     let Some(compose) = app.compose.as_ref() else {
         return;
     };
-    let rect = crate::ui::modal::centered_rect(76, 18, area);
+    let rect = crate::ui::modal::centered_rect(76, 22, area);
     let identities = app
         .accounts
         .get(compose.account)
@@ -160,19 +310,14 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     frame.render_widget(block, rect);
 
     let [body_area, footer_area] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
-    let recipients = compose.to.value.trim();
-    let (recipients, recipients_style) = if recipients.is_empty() {
-        ("(no recipient)".to_string(), styles.muted)
-    } else {
-        (recipients.to_string(), styles.text)
-    };
+        Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(inner);
     let subject = compose.subject.value.trim();
     let (subject, subject_style) = if subject.is_empty() {
         ("(no subject)".to_string(), styles.muted)
     } else {
         (subject.to_string(), styles.text)
     };
+    let recipient_rows = compose.recipient_rows();
     let mut lines = vec![
         Line::default(),
         header_row(
@@ -181,25 +326,33 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             styles.text.add_modifier(Modifier::BOLD),
             &styles,
         ),
-        header_row("To", &recipients, recipients_style, &styles),
+        header_row("Subject", &subject, subject_style, &styles),
+        Line::default(),
+        Line::from(Span::styled(
+            "Recipients",
+            styles.accent.add_modifier(Modifier::BOLD),
+        )),
     ];
-    if !compose.cc.value.trim().is_empty() {
-        lines.push(header_row(
-            "Cc",
-            compose.cc.value.trim(),
-            styles.text,
-            &styles,
-        ));
+    if recipient_rows.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  (none)   t add to · c add cc · b add bcc",
+            styles.muted,
+        )));
+    } else {
+        for (index, (kind, address)) in recipient_rows.iter().enumerate() {
+            item_row(
+                &mut lines,
+                index == compose.selection,
+                address.clone(),
+                kind.label(),
+                &styles,
+            );
+        }
+        lines.push(Line::from(Span::styled(
+            "    t add to · c add cc · b add bcc",
+            styles.muted,
+        )));
     }
-    if !compose.bcc.value.trim().is_empty() {
-        lines.push(header_row(
-            "Bcc",
-            compose.bcc.value.trim(),
-            styles.text,
-            &styles,
-        ));
-    }
-    lines.push(header_row("Subject", &subject, subject_style, &styles));
     lines.push(Line::default());
     lines.push(Line::from(Span::styled(
         "Attachments",
@@ -209,40 +362,21 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         lines.push(Line::from(Span::styled("  (none)   a add", styles.muted)));
     } else {
         for (index, path) in compose.attachments.iter().enumerate() {
-            let selected = index == compose.attachment_sel;
+            let selected = compose.selection == recipient_rows.len() + index;
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_else(|| path.display().to_string());
-            lines.push(Line::from(vec![
-                Span::styled(
-                    if selected { "  > " } else { "    " },
-                    if selected {
-                        styles.active_selected
-                    } else {
-                        styles.muted
-                    },
-                ),
-                Span::styled(
-                    name,
-                    if selected {
-                        styles.active_selected
-                    } else {
-                        styles.text
-                    },
-                ),
-                Span::styled(
-                    format!("  ({})", path.display()),
-                    if selected {
-                        styles.active_selected
-                    } else {
-                        styles.muted
-                    },
-                ),
-            ]));
+            item_row(
+                &mut lines,
+                selected,
+                name,
+                &format!("({})", path.display()),
+                &styles,
+            );
         }
         lines.push(Line::from(Span::styled(
-            "    j/k select · x remove · a add more",
+            "    a add · x remove",
             styles.muted,
         )));
     }
@@ -272,13 +406,45 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         body_area,
     );
     frame.render_widget(
-        Paragraph::new(super::hints::line(
-            "i identity · a add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave",
-            &styles,
-        ))
+        Paragraph::new(vec![
+            super::hints::line(
+                "i identity · t add to · c add cc · b add bcc · a attach",
+                &styles,
+            ),
+            super::hints::line(
+                "j/k pick · x remove · e edit · Ctrl+S send · Esc leave",
+                &styles,
+            ),
+        ])
         .style(styles.base),
         footer_area,
     );
+}
+
+/// One selectable row of the recipient or attachment list.
+fn item_row(
+    lines: &mut Vec<Line<'static>>,
+    selected: bool,
+    label: String,
+    tag: &str,
+    styles: &crate::theme::Styles,
+) {
+    let style = if selected {
+        styles.active_selected
+    } else {
+        styles.text
+    };
+    lines.push(Line::from(vec![
+        Span::styled(
+            if selected { "  > " } else { "    " },
+            if selected { style } else { styles.muted },
+        ),
+        Span::styled(label, style),
+        Span::styled(
+            format!("  {tag}"),
+            if selected { style } else { styles.muted },
+        ),
+    ]));
 }
 
 pub fn edit_field(field: &mut TextField, action: crate::keys::Action) -> bool {

@@ -376,6 +376,9 @@ fn render_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
                 .unwrap_or_default();
             modal::render_password(state, &name, frame, area, &styles);
         }
+        Some(Overlay::Recipient(state)) => {
+            modal::render_recipient_prompt(state, frame, area, &styles)
+        }
         Some(Overlay::AttachmentPicker(state)) => {
             modal::render_attachment_picker(state, frame, area, &styles)
         }

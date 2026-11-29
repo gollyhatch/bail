@@ -86,6 +86,13 @@ pub struct SearchState {
     pub folder: String,
 }
 
+#[derive(Clone, Debug)]
+pub struct RecipientPrompt {
+    pub kind: crate::ui::compose::RecipientKind,
+    pub input: TextField,
+    pub error: Option<String>,
+}
+
 #[derive(Debug)]
 pub enum Overlay {
     FolderPalette(crate::ui::folder_palette::FolderPaletteState),
@@ -99,6 +106,7 @@ pub enum Overlay {
     AccountSettings(crate::ui::account_settings::AccountSettingsState),
     Confirm(ConfirmState),
     Password(PasswordPrompt),
+    Recipient(RecipientPrompt),
     AttachmentPicker(AttachmentPickerState),
     AttachmentPath(crate::ui::attachment_prompt::AttachmentPathState),
 }

@@ -89,6 +89,48 @@ pub fn render_filter_prompt(state: &FilterPrompt, frame: &mut Frame, area: Rect,
     frame.render_widget(Paragraph::new(Line::from(spans)).style(styles.panel), rect);
 }
 
+/// Single-line prompt for adding a To/Cc/Bcc recipient in the compose view.
+pub fn render_recipient_prompt(
+    state: &crate::state::RecipientPrompt,
+    frame: &mut Frame,
+    area: Rect,
+    styles: &Styles,
+) {
+    let rect = Rect {
+        x: area.x,
+        y: area.bottom().saturating_sub(1),
+        width: area.width,
+        height: 1,
+    };
+    super::clear_to_base(frame, rect, styles);
+    let mut spans = vec![Span::styled(
+        format!(" {} recipient: ", state.kind.title()),
+        styles.accent,
+    )];
+    let cursor = state.input.cursor.min(state.input.value.len());
+    let (before, after) = state.input.value.split_at(cursor);
+    spans.push(Span::styled(before.to_string(), styles.text));
+    let mut chars = after.chars();
+    if let Some(ch) = chars.next() {
+        spans.push(Span::styled(
+            ch.to_string(),
+            Style::default().add_modifier(Modifier::REVERSED),
+        ));
+        spans.push(Span::styled(chars.collect::<String>(), styles.text));
+    } else {
+        spans.push(Span::styled(
+            " ",
+            Style::default().add_modifier(Modifier::REVERSED),
+        ));
+    }
+    spans.push(Span::raw("   "));
+    match &state.error {
+        Some(error) => spans.push(Span::styled(error.clone(), styles.error)),
+        None => super::hints::push_spans(&mut spans, "Enter add · Esc cancel", styles),
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)).style(styles.panel), rect);
+}
+
 pub fn render_confirm(state: &ConfirmState, frame: &mut Frame, area: Rect, styles: &Styles) {
     let rect = centered_percent(60, 7, area, 80, 80);
     super::clear_to_base(frame, rect, styles);

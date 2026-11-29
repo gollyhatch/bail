@@ -368,25 +368,26 @@ async fn compose_command_prefills_recipients_and_subject() {
     assert_eq!(compose.to.value, "one@example.org, two@example.org");
     assert_eq!(compose.subject.value, "Hello there");
     let text = render(&mut app, 120, 40);
-    let to_row = text
-        .lines()
-        .find(|line| line.contains("one@example.org"))
-        .expect("recipient row");
-    assert!(to_row.contains("two@example.org"), "{text}");
+    let recipient_row = |needle: &str| {
+        text.lines()
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing recipient row {needle}: {text}"))
+    };
+    let first = recipient_row("one@example.org");
+    assert!(first.contains("to"), "recipient kind tag: {first}");
     assert!(
-        !to_row.contains("Hello there"),
-        "the subject is not in the recipient row: {text}"
+        !first.contains("Hello there") && !first.contains("two@example.org"),
+        "one recipient per row: {first}"
     );
-    let subject_row = text
-        .lines()
-        .find(|line| line.contains("Hello there"))
-        .expect("subject row");
+    let second = recipient_row("two@example.org");
+    assert!(second.contains("to"), "recipient kind tag: {second}");
+    let subject_row = recipient_row("Hello there");
     assert!(
         subject_row.contains("Subject"),
         "the subject has its own labelled row: {text}"
     );
     assert!(
-        !subject_row.contains("one@example.org"),
+        !subject_row.contains("example.org"),
         "the subject is not a recipient: {text}"
     );
 }
@@ -583,6 +584,130 @@ async fn opens_reader_with_headers_and_attachments() {
 }
 
 #[tokio::test]
+async fn compose_recipient_editor_adds_to_cc_and_bcc() {
+    use bail::state::Overlay;
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    for (key, title, label, address) in [
+        ('t', "To", "to", "to@example.org"),
+        ('c', "Cc", "cc", "cc@example.org"),
+        ('b', "Bcc", "bcc", "bcc@example.org"),
+    ] {
+        press(&mut app, KeyCode::Char(key));
+        match app.overlay.as_ref() {
+            Some(Overlay::Recipient(state)) => {
+                assert_eq!(state.kind.label(), label, "prompt kind");
+                assert_eq!(state.kind.title(), title, "prompt title");
+            }
+            other => panic!("expected the recipient prompt, got {other:?}"),
+        }
+        let text = render(&mut app, 120, 40);
+        assert!(text.contains(&format!("{title} recipient:")), "{text}");
+        for c in address.chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(app.overlay.is_none(), "Enter adds and closes the prompt");
+    }
+    let compose = app.compose.as_ref().expect("compose open");
+    assert_eq!(compose.to.value, "to@example.org");
+    assert_eq!(compose.cc.value, "cc@example.org");
+    assert_eq!(compose.bcc.value, "bcc@example.org");
+
+    let text = render(&mut app, 120, 40);
+    for (address, tag) in [
+        ("to@example.org", "to"),
+        ("cc@example.org", "cc"),
+        ("bcc@example.org", "bcc"),
+    ] {
+        let row = text
+            .lines()
+            .find(|line| line.contains(address))
+            .unwrap_or_else(|| panic!("missing {address}: {text}"));
+        assert!(row.contains(tag), "recipient row {row:?}");
+    }
+
+    // The last added recipient is selected; x removes only that one.
+    assert_eq!(app.compose.as_ref().unwrap().selection, 2);
+    press(&mut app, KeyCode::Char('x'));
+    let compose = app.compose.as_ref().unwrap();
+    assert_eq!(compose.bcc.value, "");
+    assert_eq!(compose.cc.value, "cc@example.org");
+    assert_eq!(compose.to.value, "to@example.org");
+}
+
+#[tokio::test]
+async fn compose_recipient_prompt_rejects_invalid_addresses() {
+    use bail::state::Overlay;
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('t'));
+    for c in "not-an-address".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    match app.overlay.as_ref() {
+        Some(Overlay::Recipient(state)) => {
+            assert!(state.error.is_some(), "the prompt stays open with an error");
+        }
+        other => panic!("expected the recipient prompt, got {other:?}"),
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("not a valid email address"), "{text}");
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "");
+}
+
+#[tokio::test]
+async fn compose_selection_walks_recipients_and_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("note.txt");
+    std::fs::write(&file, b"attached").unwrap();
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('t'));
+    for c in "you@example.org".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('a'));
+    for c in file.to_string_lossy().chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+    let compose = app.compose.as_ref().unwrap();
+    assert_eq!(compose.item_count(), 2);
+    assert_eq!(
+        compose.selection, 1,
+        "a new attachment is selected after the recipient"
+    );
+
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(
+        app.compose.as_ref().unwrap().selection,
+        0,
+        "wraps to the To"
+    );
+    press(&mut app, KeyCode::Char('x'));
+    let compose = app.compose.as_ref().unwrap();
+    assert_eq!(compose.to.value, "", "x removed the recipient");
+    assert_eq!(compose.attachments.len(), 1, "the attachment is untouched");
+    press(&mut app, KeyCode::Char('x'));
+    assert_eq!(
+        app.compose.as_ref().unwrap().attachments.len(),
+        0,
+        "the attachment is now selected and removed"
+    );
+}
+
+#[tokio::test]
 async fn renders_compose_fields() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
@@ -599,11 +724,12 @@ async fn renders_compose_fields() {
     );
     assert!(text.contains("From"), "{text}");
     assert!(text.contains("Attachments"), "{text}");
-    let to_row = text
+    let recipients = text
         .lines()
-        .find(|line| line.contains("(no recipient)"))
-        .expect("recipient row");
-    assert!(to_row.contains("To"), "{text}");
+        .find(|line| line.contains("Recipients"))
+        .expect("recipients heading");
+    assert!(recipients.contains("Recipients"), "{text}");
+    assert!(text.contains("t add to"), "recipient hints: {text}");
     let subject_row = text
         .lines()
         .find(|line| line.contains("Subject"))
@@ -618,7 +744,9 @@ async fn renders_compose_fields() {
         .position(|line| line.contains("i identity"))
         .expect("compose footer");
     let footer_line = text.lines().nth(footer).expect("compose footer");
-    assert!(footer_line.contains("e edit"), "{text}");
+    assert!(footer_line.contains("t add to"), "{text}");
+    let footer_line2 = text.lines().nth(footer + 1).expect("second footer line");
+    assert!(footer_line2.contains("e edit"), "{text}");
     assert!(text.contains("Ctrl+S send"), "{text}");
     let col = footer_line.find("identity").unwrap() as u16;
     assert_eq!(
@@ -1096,14 +1224,19 @@ async fn compose_attachments_add_multiple_with_completion() {
     press(&mut app, KeyCode::Esc);
     assert!(app.overlay.is_none());
 
-    press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.compose.as_ref().unwrap().attachment_sel, 1);
+    assert_eq!(
+        app.compose.as_ref().unwrap().selection,
+        1,
+        "the new attachment is selected"
+    );
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.compose.as_ref().unwrap().selection, 0);
     press(&mut app, KeyCode::Char('x'));
     let attachments = &app.compose.as_ref().unwrap().attachments;
     assert_eq!(attachments.len(), 1);
     assert_eq!(
         attachments[0].file_name().unwrap().to_string_lossy(),
-        "note.txt"
+        "second.txt"
     );
 
     ctrl(&mut app, 'x');
