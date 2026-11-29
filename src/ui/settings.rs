@@ -59,6 +59,7 @@ pub struct AccountSettingsState {
     pub error: Option<String>,
     in_ca: Option<PathBuf>,
     out_ca: Option<PathBuf>,
+    password_command: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +174,7 @@ impl AccountSettingsState {
             error: None,
             in_ca: cfg.incoming.ca_file.clone(),
             out_ca: cfg.outgoing.ca_file.clone(),
+            password_command: cfg.password_command.clone(),
         }
     }
 
@@ -482,6 +484,7 @@ impl AccountSettingsState {
             archive_folder: optional(&self.archive),
             sent_folder: optional(&self.sent),
             drafts_folder: optional(&self.drafts),
+            password_command: self.password_command.clone(),
         })
     }
 }

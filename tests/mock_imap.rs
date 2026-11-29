@@ -307,6 +307,7 @@ fn config() -> AccountConfig {
         archive_folder: None,
         sent_folder: None,
         drafts_folder: None,
+        password_command: None,
     }
 }
 
@@ -541,6 +542,57 @@ async fn watch_rescans_inbox_after_idle_activity() {
     assert!(
         notifier.notified.lock().unwrap().is_empty(),
         "cached messages are not reported again"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_uses_password_command() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(serve(listener, Arc::new(Mutex::new(Vec::new())), true));
+
+    let dir = tempfile::tempdir().unwrap();
+    let config_path = dir.path().join("bail.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            r#"
+[[accounts]]
+name = "Mock"
+email = "me@example.com"
+password_command = "printf secret"
+
+[accounts.incoming]
+protocol = "imap"
+host = "127.0.0.1"
+port = {port}
+security = "none"
+username = "me@example.com"
+
+[accounts.outgoing]
+host = "127.0.0.1"
+port = 1
+security = "none"
+username = "me@example.com"
+"#
+        ),
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_bail"))
+        .arg("--config")
+        .arg(&config_path)
+        .arg("check")
+        .env("XDG_CACHE_HOME", dir.path().join("cache"))
+        .env("XDG_STATE_HOME", dir.path().join("state"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stdout.contains("New mail: Second seeded subject"),
+        "{stdout}"
     );
 }
 

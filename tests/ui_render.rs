@@ -113,6 +113,7 @@ fn account_config() -> AccountConfig {
         archive_folder: None,
         sent_folder: None,
         drafts_folder: None,
+        password_command: None,
     }
 }
 

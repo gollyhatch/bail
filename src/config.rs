@@ -142,6 +142,10 @@ pub struct AccountConfig {
     pub sent_folder: Option<String>,
     #[serde(default)]
     pub drafts_folder: Option<String>,
+    /// Shell command that prints the password, e.g.
+    /// `secret-tool lookup service bail account me@example.com`.
+    #[serde(default)]
+    pub password_command: Option<String>,
 }
 
 impl fmt::Debug for AccountConfig {
@@ -158,6 +162,7 @@ impl fmt::Debug for AccountConfig {
             .field("archive_folder", &self.archive_folder)
             .field("sent_folder", &self.sent_folder)
             .field("drafts_folder", &self.drafts_folder)
+            .field("password_command", &self.password_command)
             .finish()
     }
 }
@@ -190,6 +195,61 @@ impl AccountConfig {
         };
         self.default_identity.min(count.saturating_sub(1))
     }
+
+    /// Run `password_command` when no password is configured.
+    ///
+    /// `Ok(None)` means the caller should keep the configured password (or has
+    /// none to offer); `Err` carries a message safe to show to the user.
+    fn password_command_output(&self) -> Result<Option<String>, String> {
+        if !self.incoming_password().is_empty() {
+            return Ok(None);
+        }
+        let Some(command) = self
+            .password_command
+            .as_deref()
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+        else {
+            return Ok(None);
+        };
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(command)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map_err(|error| format!("cannot run password command: {error}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "password command failed ({}): {}",
+                output.status,
+                stderr.trim()
+            ));
+        }
+        let secret = String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
+        if secret.is_empty() {
+            return Err("password command produced no output".to_string());
+        }
+        Ok(Some(secret))
+    }
+}
+
+/// Resolve the incoming password: the configured value first, then
+/// `password_command` when the config holds no password at all.
+pub async fn resolve_password(account: &AccountConfig) -> Result<String, String> {
+    let configured = account.incoming_password();
+    if !configured.is_empty() {
+        return Ok(configured.to_string());
+    }
+    let account = account.clone();
+    tokio::task::spawn_blocking(move || account.password_command_output())
+        .await
+        .map_err(|error| format!("password command task failed: {error}"))?
+        .map(|secret| secret.unwrap_or_default())
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -637,5 +697,46 @@ username = "old"
         assert!(!dbg.contains("app-password"), "{dbg}");
         assert!(!dbg.contains("override"), "{dbg}");
         assert!(dbg.contains("<redacted>"));
+    }
+
+    fn password_account(command: &str) -> AccountConfig {
+        let mut cfg: Config = toml::from_str(SAMPLE).unwrap();
+        let mut account = cfg.accounts.swap_remove(0);
+        account.password.clear();
+        account.incoming.password = None;
+        account.password_command = Some(command.to_string());
+        account
+    }
+
+    #[tokio::test]
+    async fn password_command_fills_a_missing_password() {
+        let account = password_account("printf 'secret\\n'");
+        assert_eq!(resolve_password(&account).await.unwrap(), "secret");
+    }
+
+    #[tokio::test]
+    async fn configured_passwords_win_over_the_command() {
+        let mut cfg: Config = toml::from_str(SAMPLE).unwrap();
+        cfg.accounts[0].password_command = Some("exit 3".to_string());
+        assert_eq!(
+            resolve_password(&cfg.accounts[0]).await.unwrap(),
+            "app-password"
+        );
+        assert_eq!(cfg.accounts[0].password_command_output(), Ok(None));
+    }
+
+    #[tokio::test]
+    async fn failing_password_commands_report_the_reason() {
+        let account = password_account("echo boom >&2; exit 3");
+        let error = resolve_password(&account).await.unwrap_err();
+        assert!(error.contains("password command failed"), "{error}");
+        assert!(error.contains("boom"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn blank_password_command_output_is_an_error() {
+        let account = password_account("printf '\\n'");
+        let error = resolve_password(&account).await.unwrap_err();
+        assert!(error.contains("no output"), "{error}");
     }
 }

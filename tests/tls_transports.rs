@@ -395,6 +395,7 @@ fn account(out: OutgoingConfig) -> AccountConfig {
         archive_folder: None,
         sent_folder: None,
         drafts_folder: None,
+        password_command: None,
     }
 }
 
@@ -407,7 +408,7 @@ async fn smtp_ssl_and_starttls_send_with_auth() {
     tokio::spawn(async move { smtp_ssl(listener, acceptor).await });
     let out = outgoing(port, Security::Ssl, Some(cert.ca_file.clone()));
     let cfg = account(out.clone());
-    with_timeout(bail::mail::smtp::send(&cfg, &message()))
+    with_timeout(bail::mail::smtp::send(&cfg, &message(), "secret"))
         .await
         .expect("smtp ssl send");
 
@@ -424,7 +425,7 @@ async fn smtp_ssl_and_starttls_send_with_auth() {
     tokio::spawn(async move { smtp_starttls(listener, acceptor).await });
     let out = outgoing(port, Security::Starttls, Some(cert.ca_file.clone()));
     let cfg = account(out.clone());
-    with_timeout(bail::mail::smtp::send(&cfg, &message()))
+    with_timeout(bail::mail::smtp::send(&cfg, &message(), "secret"))
         .await
         .expect("smtp starttls send");
 
@@ -433,7 +434,7 @@ async fn smtp_ssl_and_starttls_send_with_auth() {
     tokio::spawn(async move { smtp_ssl(listener, acceptor).await });
     let out = outgoing(port, Security::Ssl, None);
     let cfg = account(out.clone());
-    let result = with_timeout(bail::mail::smtp::send(&cfg, &message())).await;
+    let result = with_timeout(bail::mail::smtp::send(&cfg, &message(), "secret")).await;
     assert!(
         result.is_err(),
         "certificate verification must fail without ca_file"

@@ -195,7 +195,15 @@ impl App {
         let account_cfgs = config.accounts.clone();
         let mut app = Self::build(config, config_path, false);
         for (idx, cfg) in account_cfgs.into_iter().enumerate() {
-            app.accounts.push(AccountRuntime::new(idx, cfg));
+            let mut runtime = AccountRuntime::new(idx, cfg.clone());
+            if runtime.password.is_empty() && cfg.password_command.is_some() {
+                match crate::config::resolve_password(&cfg).await {
+                    Ok(secret) if !secret.is_empty() => runtime.set_password(idx, secret),
+                    Ok(_) => {}
+                    Err(error) => app.toast(ToastKind::Error, format!("{}: {error}", cfg.name)),
+                }
+            }
+            app.accounts.push(runtime);
         }
         app.startup();
         Ok(app)
@@ -2964,9 +2972,14 @@ impl App {
         compose.sending = true;
         compose.error = None;
         let cfg = self.accounts[account].cfg.clone();
+        let password = if cfg.outgoing.password.is_some() {
+            cfg.outgoing_password().to_string()
+        } else {
+            self.accounts[account].password.clone()
+        };
         let tx = self.events_tx.clone();
         tokio::spawn(async move {
-            match crate::mail::smtp::send(&cfg, &message).await {
+            match crate::mail::smtp::send(&cfg, &message, &password).await {
                 Ok(raw) => {
                     let _ = tx.send(AppEvent::SendDone {
                         account,

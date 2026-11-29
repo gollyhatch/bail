@@ -135,6 +135,7 @@ fn config(port: u16) -> AccountConfig {
         archive_folder: None,
         sent_folder: None,
         drafts_folder: None,
+        password_command: None,
     }
 }
 

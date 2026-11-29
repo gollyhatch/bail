@@ -184,11 +184,11 @@ pub async fn watch_account(
     cache_path: &Path,
     notifier: &dyn Notifier,
 ) -> Result<(), String> {
-    let password = account.incoming_password();
+    let password = crate::config::resolve_password(account).await?;
     if password.is_empty() {
         return Err("incoming password is empty".to_string());
     }
-    let mail = crate::accounts::build_mail(index, account, password);
+    let mail = crate::accounts::build_mail(index, account, &password);
     if account.incoming.protocol == IncomingProtocol::Pop3 {
         poll(
             account,
@@ -203,7 +203,7 @@ pub async fn watch_account(
     loop {
         match idle_until_change(
             account,
-            password,
+            &password,
             mail.as_ref(),
             page_size,
             cache,
@@ -325,7 +325,9 @@ pub async fn run(config: &Config) -> Result<(), String> {
         .accounts
         .iter()
         .enumerate()
-        .filter(|(_, account)| !account.incoming_password().is_empty())
+        .filter(|(_, account)| {
+            !account.incoming_password().is_empty() || account.password_command.is_some()
+        })
         .collect();
     if watchable.is_empty() {
         return Err("no accounts have an incoming password".to_string());
@@ -381,6 +383,7 @@ mod tests {
             archive_folder: None,
             sent_folder: None,
             drafts_folder: None,
+            password_command: None,
         }
     }
 

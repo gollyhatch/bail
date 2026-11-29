@@ -154,7 +154,12 @@ pub async fn send(config: &Config, args: SendArgs, body: String) -> Result<(), S
         in_reply_to: Vec::new(),
         references: Vec::new(),
     };
-    crate::mail::smtp::send(&account, &message)
+    let password = if account.outgoing_password().is_empty() {
+        crate::config::resolve_password(&account).await?
+    } else {
+        account.outgoing_password().to_string()
+    };
+    crate::mail::smtp::send(&account, &message, &password)
         .await
         .map_err(|error| error.to_string())?;
     Ok(())
@@ -169,12 +174,18 @@ pub async fn check(config: &Config) -> Result<(), String> {
     let notifier = crate::watch::DesktopNotifier;
     let mut errors = Vec::new();
     for (index, account) in config.accounts.iter().enumerate() {
-        let password = account.incoming_password();
-        if password.is_empty() {
-            errors.push(format!("{}: incoming password is empty", account.name));
-            continue;
-        }
-        let mail = crate::accounts::build_mail(index, account, password);
+        let password = match crate::config::resolve_password(account).await {
+            Ok(password) if !password.is_empty() => password,
+            Ok(_) => {
+                errors.push(format!("{}: incoming password is empty", account.name));
+                continue;
+            }
+            Err(error) => {
+                errors.push(format!("{}: {error}", account.name));
+                continue;
+            }
+        };
+        let mail = crate::accounts::build_mail(index, account, &password);
         if let Err(error) = crate::watch::scan(
             account,
             mail.as_ref(),
@@ -232,6 +243,7 @@ mod tests {
             archive_folder: None,
             sent_folder: None,
             drafts_folder: None,
+            password_command: None,
         }
     }
 

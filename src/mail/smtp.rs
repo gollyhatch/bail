@@ -167,8 +167,12 @@ fn build_message_with_bcc(
     builder.multipart(mixed).map_err(|e| proto(e.to_string()))
 }
 
-pub async fn send(account: &AccountConfig, msg: &OutgoingMessage) -> Result<Vec<u8>, MailError> {
-    let transport = build_transport(&account.outgoing, account.outgoing_password())?;
+pub async fn send(
+    account: &AccountConfig,
+    msg: &OutgoingMessage,
+    password: &str,
+) -> Result<Vec<u8>, MailError> {
+    let transport = build_transport(&account.outgoing, password)?;
     let message = build_message(msg)?;
     let raw = message.formatted();
     transport
