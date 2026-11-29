@@ -85,7 +85,6 @@ pub fn address(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::config::Identity;
-    use crate::keys::ComposeField;
     use crate::mail::ComposeDraft;
     use crate::state::TextField;
     use crate::ui::compose::ComposeState;
@@ -104,7 +103,6 @@ mod tests {
             vec![std::path::PathBuf::from("/tmp/note.txt")],
         );
         compose.bcc = TextField::new("secret@example.org");
-        compose.focus = ComposeField::Body;
         compose
     }
 

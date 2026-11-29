@@ -15,7 +15,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::accounts::{self};
 pub use crate::accounts::{AccountRuntime, AccountStatus};
 use crate::config::{AccountConfig, Config, permissions_are_wide};
-use crate::keys::{self, Action, ComposeField};
+use crate::keys::{self, Action};
 use crate::mail::discovery::{self, Candidate};
 use crate::mail::{
     AccountId, ComposeDraft, Envelope, Flag, Folder, FolderKind, MessageKey, ParsedMessage,
@@ -563,10 +563,8 @@ impl App {
         compose.cc = TextField::new(draft.cc);
         compose.bcc = TextField::new(draft.bcc);
         compose.subject = TextField::new(draft.subject);
-        compose.body = edtui::EditorState::new(edtui::Lines::from(draft.body));
+        compose.body = draft.body;
         compose.attachments = attachments;
-        compose.focus = ComposeField::Body;
-        compose.editing = false;
         compose.error = None;
         Ok(())
     }
@@ -2878,35 +2876,8 @@ impl App {
 
     fn handle_compose_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        if ctrl && key.code == KeyCode::Char('q') {
-            self.abort_compose();
-            return;
-        }
-        if ctrl && key.code == KeyCode::Char('c') {
-            let body_insert = self.compose.as_ref().is_some_and(|compose| {
-                !compose.sending
-                    && compose.editing
-                    && compose.focus == ComposeField::Body
-                    && compose.body.mode == edtui::EditorMode::Insert
-            });
-            if body_insert {
-                if let Some(compose) = self.compose.as_mut() {
-                    compose.handler.on_key_event(
-                        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
-                        &mut compose.body,
-                    );
-                }
-                return;
-            }
-            self.abort_compose();
-            return;
-        }
-        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
-            && self
-                .compose
-                .as_ref()
-                .is_some_and(|compose| !compose.editing)
+        if (ctrl && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('c')))
+            || matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
         {
             self.abort_compose();
             return;
@@ -2917,153 +2888,54 @@ impl App {
         if compose.sending {
             return;
         }
-        if compose.editing
-            && compose.focus == ComposeField::Body
-            && (ctrl && key.code == KeyCode::Char('g'))
-        {
-            compose.commit_edit();
-            return;
-        }
-        if (ctrl && key.code == KeyCode::Char('e'))
-            || (alt && key.code == KeyCode::Char('e'))
-            || key.code == KeyCode::F(4)
-        {
-            self.pending_external_edit = true;
-            return;
-        }
-        if !ctrl && key.code == KeyCode::Char('x') && compose.focus == ComposeField::Attachments {
-            if !compose.attachments.is_empty() {
-                let index = compose.attachment_sel.min(compose.attachments.len() - 1);
-                compose.attachments.remove(index);
-                if compose.attachments.is_empty() {
-                    compose.attachment_sel = 0;
-                    compose.focus = ComposeField::Body;
-                    compose.commit_edit();
-                } else {
-                    compose.attachment_sel =
-                        compose.attachment_sel.min(compose.attachments.len() - 1);
-                }
-            }
-            return;
-        }
         if ctrl && key.code == KeyCode::Char('s') {
             self.send_compose();
             return;
         }
-        if !compose.editing && key.code == KeyCode::Char('A') {
+        if !ctrl && key.code == KeyCode::Char('e') {
+            self.pending_external_edit = true;
+            return;
+        }
+        if !ctrl && key.code == KeyCode::Char('A') {
             self.overlay = Some(Overlay::AttachmentPath(
                 crate::ui::attachment_prompt::AttachmentPathState::new(),
             ));
             return;
         }
-
-        if compose.editing {
-            match compose.focus {
-                ComposeField::Body => {
-                    if key.code == KeyCode::Enter
-                        && (key.modifiers.contains(KeyModifiers::CONTROL)
-                            || key.modifiers.contains(KeyModifiers::ALT))
-                    {
-                        compose.commit_edit();
-                    } else if key.code == KeyCode::Esc {
-                        // Leaving the body editor keeps its text; only the
-                        // header fields revert on Esc.
-                        compose.commit_edit();
-                    } else {
-                        compose.handler.on_key_event(key, &mut compose.body);
-                    }
+        if !ctrl && key.code == KeyCode::Char('x') {
+            if !compose.attachments.is_empty() {
+                let index = compose.attachment_sel.min(compose.attachments.len() - 1);
+                compose.attachments.remove(index);
+                if !compose.attachments.is_empty() {
+                    compose.attachment_sel =
+                        compose.attachment_sel.min(compose.attachments.len() - 1);
+                } else {
+                    compose.attachment_sel = 0;
                 }
-                ComposeField::Attachments => match key.code {
-                    KeyCode::Enter => compose.commit_edit(),
-                    KeyCode::Esc => compose.cancel_edit(),
-                    KeyCode::Char('j') | KeyCode::Down => {
-                        if !compose.attachments.is_empty() {
-                            compose.attachment_sel =
-                                (compose.attachment_sel + 1) % compose.attachments.len();
-                        }
-                    }
-                    KeyCode::Char('k') | KeyCode::Up => {
-                        if !compose.attachments.is_empty() {
-                            compose.attachment_sel =
-                                (compose.attachment_sel + compose.attachments.len() - 1)
-                                    % compose.attachments.len();
-                        }
-                    }
-                    _ => {}
-                },
-                ComposeField::From => match key.code {
-                    KeyCode::Enter => compose.commit_edit(),
-                    KeyCode::Esc => compose.cancel_edit(),
-                    KeyCode::Char(' ') => {
-                        let count = self
-                            .accounts
-                            .get(compose.account)
-                            .map(|account| Config::effective_identities(&account.cfg).len())
-                            .unwrap_or(1)
-                            .max(1);
-                        if key.modifiers.contains(KeyModifiers::SHIFT) {
-                            compose.identity_idx = (compose.identity_idx + count - 1) % count;
-                        } else {
-                            compose.identity_idx = (compose.identity_idx + 1) % count;
-                        }
-                    }
-                    _ => {}
-                },
-                _ => match key.code {
-                    KeyCode::Enter => compose.commit_edit(),
-                    KeyCode::Esc => compose.cancel_edit(),
-                    _ => {
-                        let action = keys::text_prompt_action(&key);
-                        if let Some(field) = compose.focused_field_mut() {
-                            ui::compose::edit_field(field, action);
-                            compose.error = None;
-                        }
-                    }
-                },
             }
             return;
         }
-
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down if compose.focus == ComposeField::Attachments => {
-                if !compose.attachments.is_empty() {
-                    compose.attachment_sel =
-                        (compose.attachment_sel + 1) % compose.attachments.len();
-                }
+        if !ctrl && matches!(key.code, KeyCode::Char('j') | KeyCode::Down) {
+            if !compose.attachments.is_empty() {
+                compose.attachment_sel = (compose.attachment_sel + 1) % compose.attachments.len();
             }
-            KeyCode::Char('k') | KeyCode::Up if compose.focus == ComposeField::Attachments => {
-                if !compose.attachments.is_empty() {
-                    compose.attachment_sel = (compose.attachment_sel + compose.attachments.len()
-                        - 1)
-                        % compose.attachments.len();
-                }
+            return;
+        }
+        if !ctrl && matches!(key.code, KeyCode::Char('k') | KeyCode::Up) {
+            if !compose.attachments.is_empty() {
+                compose.attachment_sel = (compose.attachment_sel + compose.attachments.len() - 1)
+                    % compose.attachments.len();
             }
-            KeyCode::Char('j') | KeyCode::Down => {
-                compose.focus = compose.next_field();
-                compose.error = None;
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                compose.focus = compose.prev_field();
-                compose.error = None;
-            }
-            KeyCode::Tab => {
-                compose.focus = compose.next_field();
-                compose.error = None;
-            }
-            KeyCode::BackTab => {
-                compose.focus = compose.prev_field();
-                compose.error = None;
-            }
-            KeyCode::Char('g') => {
-                compose.focus = ComposeField::From;
-                compose.error = None;
-            }
-            KeyCode::Char('G') => {
-                compose.focus = ComposeField::Body;
-                compose.error = None;
-            }
-            KeyCode::Enter => compose.begin_edit(),
-            _ => {}
+            return;
+        }
+        if !ctrl && key.code == KeyCode::Char(' ') {
+            let count = self
+                .accounts
+                .get(compose.account)
+                .map(|account| Config::effective_identities(&account.cfg).len())
+                .unwrap_or(1)
+                .max(1);
+            compose.identity_idx = (compose.identity_idx + 1) % count;
         }
     }
 
@@ -3086,8 +2958,7 @@ impl App {
         };
         let message = match compose.outgoing(identity) {
             Ok(message) => message,
-            Err((field, error)) => {
-                compose.focus = field;
+            Err(error) => {
                 compose.error = Some(error.clone());
                 self.toast(ToastKind::Warning, error);
                 return;

@@ -232,21 +232,9 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
         View::Reader(_) => {
             "j/k scroll · Space/b page · i images · a attach · L links · r/R/f reply · D/e/s/u/M act · c compose · q/h back · ? help"
         }
-        View::Compose => match app.compose.as_ref() {
-            Some(compose) if compose.editing => match compose.focus {
-                crate::keys::ComposeField::Body => {
-                    "Ctrl+Enter/Alt+Enter/Ctrl+G commit · Esc leave · Ctrl+S send · Ctrl+E external"
-                }
-                crate::keys::ComposeField::Attachments => {
-                    "j/k select · x remove · Esc done · Ctrl+S send · Ctrl+E external"
-                }
-                _ => "Enter commit · Esc revert · Ctrl+S send · Ctrl+E external",
-            },
-            Some(compose) if compose.focus == crate::keys::ComposeField::Attachments => {
-                "j/k select · x remove · Tab field · A attach · Ctrl+S send · Esc/q leave"
-            }
-            _ => "j/k field · Enter edit · A attach · Ctrl+S send · Ctrl+E external · Esc/q leave",
-        },
+        View::Compose => {
+            "Space identity · A add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave"
+        }
     };
     let mut spans = Vec::new();
     if !app.filter.is_empty() {

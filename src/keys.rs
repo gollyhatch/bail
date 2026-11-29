@@ -27,7 +27,6 @@ pub enum Action {
     ToggleSelect,
     SelectAll,
     FilterMessages,
-    ExternalEdit,
     AccountSettings,
     Reply,
     ReplyAll,
@@ -44,7 +43,6 @@ pub enum Action {
     NextField,
     PrevField,
     Send,
-    CancelCompose,
     NextIdentity,
     PrevIdentity,
     AddIdentity,
@@ -64,12 +62,10 @@ pub enum Action {
     DeleteWordBack,
     KillToStart,
     KillToEnd,
-    Unfocus,
     CycleNext,
     CyclePrev,
     Confirm,
     CancelOverlay,
-    EditorKey(KeyEvent),
 }
 
 pub fn is_ctrl(key: &KeyEvent) -> bool {
@@ -198,83 +194,6 @@ pub fn reader_action(key: &KeyEvent) -> Option<Action> {
         KeyCode::Char('u') if plain(key) => Some(Action::ToggleRead),
         KeyCode::Char('M') if plain(key) => Some(Action::MoveTo),
         _ => None,
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ComposeField {
-    To,
-    Cc,
-    Bcc,
-    Subject,
-    From,
-    Body,
-    Attachments,
-}
-
-pub fn compose_action(key: &KeyEvent, field: ComposeField) -> Action {
-    if ctrl(key, 'e')
-        || (key.modifiers.contains(KeyModifiers::ALT) && ch(key) == Some('e'))
-        || key.code == KeyCode::F(4)
-    {
-        return Action::ExternalEdit;
-    }
-    if ctrl(key, 's') {
-        return Action::Send;
-    }
-    if ctrl(key, 'q') || ctrl(key, 'c') {
-        return Action::CancelCompose;
-    }
-    if ctrl(key, 'n') {
-        return Action::NextField;
-    }
-    if ctrl(key, 'p') {
-        return Action::PrevField;
-    }
-    if key.code == KeyCode::Tab {
-        return Action::NextField;
-    }
-    if key.code == KeyCode::BackTab {
-        return Action::PrevField;
-    }
-    match field {
-        ComposeField::Body => return Action::EditorKey(*key),
-        ComposeField::Attachments => {
-            return match key.code {
-                KeyCode::Char('j') | KeyCode::Down if plain(key) => Action::MoveDown,
-                KeyCode::Char('k') | KeyCode::Up if plain(key) => Action::MoveUp,
-                KeyCode::Enter if plain(key) => Action::NextField,
-                KeyCode::Esc => Action::Unfocus,
-                _ => Action::None,
-            };
-        }
-        ComposeField::From => {
-            if key.code == KeyCode::Char(' ') && plain(key) {
-                return if key.modifiers.contains(KeyModifiers::SHIFT) {
-                    Action::PrevIdentity
-                } else {
-                    Action::NextIdentity
-                };
-            }
-        }
-        _ => {}
-    }
-    if let Some(action) = line_edit_action(key) {
-        return action;
-    }
-    match key.code {
-        KeyCode::Char(c) if plain(key) => Action::Input(c),
-        KeyCode::Backspace => Action::Backspace,
-        KeyCode::Delete => Action::DeleteForward,
-        KeyCode::Left => Action::CursorLeft,
-        KeyCode::Right => Action::CursorRight,
-        KeyCode::Home => Action::CursorHome,
-        KeyCode::End => Action::CursorEnd,
-        KeyCode::Enter => Action::NextField,
-        KeyCode::Tab => Action::NextField,
-        KeyCode::BackTab => Action::PrevField,
-        KeyCode::Esc => Action::Unfocus,
-        _ => Action::None,
     }
 }
 
@@ -572,73 +491,6 @@ mod tests {
         );
         assert_eq!(reader_action(&key(KeyCode::Char('g'))), Some(Action::First));
         assert_eq!(reader_action(&key(KeyCode::Char('G'))), Some(Action::Last));
-    }
-
-    #[test]
-    fn compose_keys() {
-        use ComposeField::*;
-        assert_eq!(compose_action(&ctrl_key('s'), Body), Action::Send);
-        assert_eq!(compose_action(&ctrl_key('e'), Body), Action::ExternalEdit);
-        assert_eq!(compose_action(&ctrl_key('q'), Body), Action::CancelCompose);
-        assert_eq!(compose_action(&ctrl_key('c'), To), Action::CancelCompose);
-        assert_eq!(compose_action(&ctrl_key('n'), To), Action::NextField);
-        assert_eq!(compose_action(&ctrl_key('p'), To), Action::PrevField);
-        assert_eq!(
-            compose_action(&key(KeyCode::Char('x')), To),
-            Action::Input('x')
-        );
-        assert_eq!(
-            compose_action(&key(KeyCode::Enter), Subject),
-            Action::NextField
-        );
-        assert_eq!(compose_action(&key(KeyCode::Tab), Body), Action::NextField);
-        assert_eq!(
-            compose_action(&key(KeyCode::BackTab), Body),
-            Action::PrevField
-        );
-        assert_eq!(
-            compose_action(&key(KeyCode::Tab), Attachments),
-            Action::NextField
-        );
-        assert_eq!(compose_action(&key(KeyCode::Esc), To), Action::Unfocus);
-        assert_eq!(
-            compose_action(&key(KeyCode::Char(' ')), From),
-            Action::NextIdentity
-        );
-        let shift_space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::SHIFT);
-        assert_eq!(compose_action(&shift_space, From), Action::PrevIdentity);
-        assert_eq!(
-            compose_action(&key(KeyCode::Char('j')), Attachments),
-            Action::MoveDown
-        );
-        assert_eq!(
-            compose_action(&key(KeyCode::Char('k')), Attachments),
-            Action::MoveUp
-        );
-        assert_eq!(
-            compose_action(&key(KeyCode::Char('q')), To),
-            Action::Input('q')
-        );
-        assert!(matches!(
-            compose_action(&key(KeyCode::Char('q')), Body),
-            Action::EditorKey(_)
-        ));
-        for (event, expected) in [
-            (ctrl_key('a'), Action::CursorHome),
-            (ctrl_key('u'), Action::KillToStart),
-            (ctrl_key('k'), Action::KillToEnd),
-            (ctrl_key('w'), Action::DeleteWordBack),
-            (
-                KeyEvent::new(KeyCode::Left, KeyModifiers::ALT),
-                Action::CursorWordLeft,
-            ),
-            (
-                KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL),
-                Action::CursorWordRight,
-            ),
-        ] {
-            assert_eq!(compose_action(&event, Subject), expected);
-        }
     }
 
     #[test]

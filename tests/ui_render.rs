@@ -424,13 +424,49 @@ async fn opens_reader_with_headers_and_attachments() {
 async fn renders_compose_fields() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    let text = render(&mut app, 120, 40);
+    let buffer = render_buffer(&mut app, 120, 40);
+    let text = buffer_text(&buffer);
     assert!(text.contains("Compose"), "{text}");
+    let compose_line = text
+        .lines()
+        .find(|line| line.contains("┌ Compose"))
+        .expect("compose border");
     assert!(text.contains("From"), "{text}");
-    assert!(text.contains("To"), "{text}");
-    assert!(text.contains("Subject"), "{text}");
-    assert!(text.contains("Body"), "{text}");
+    assert!(text.contains("Attachments"), "{text}");
+    assert!(text.contains("edit message in external editor"), "{text}");
     assert!(text.contains("Ctrl+S send"), "{text}");
+    let footer = text
+        .lines()
+        .position(|line| line.contains("Space identity"))
+        .expect("compose footer");
+    let col = text.lines().nth(footer).unwrap().find("identity").unwrap() as u16;
+    assert_eq!(
+        buffer[(col, footer as u16)].bg,
+        app.theme.styles.base.bg.unwrap(),
+        "compose footer uses the base background"
+    );
+}
+
+#[tokio::test]
+async fn compose_space_cycles_sender_identity() {
+    let mut app = app();
+    app.accounts[0].cfg.identities = vec![
+        bail::config::Identity {
+            name: "First".to_string(),
+            email: "first@example.com".to_string(),
+        },
+        bail::config::Identity {
+            name: "Second".to_string(),
+            email: "second@example.com".to_string(),
+        },
+    ];
+    app.accounts[0].cfg.default_identity = 0;
+    press(&mut app, KeyCode::Char('c'));
+    assert_eq!(app.compose.as_ref().unwrap().identity_idx, 0);
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.compose.as_ref().unwrap().identity_idx, 1);
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.compose.as_ref().unwrap().identity_idx, 0);
 }
 
 #[tokio::test]
@@ -679,16 +715,6 @@ async fn reply_prefills_compose() {
 }
 
 #[tokio::test]
-async fn compose_uppercase_a_types_while_editing() {
-    let mut app = app();
-    press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Enter);
-    press(&mut app, KeyCode::Char('A'));
-    assert!(app.overlay.is_none());
-    assert_eq!(app.compose.as_ref().unwrap().to.value, "A");
-}
-
-#[tokio::test]
 async fn compose_attachment_tab_cycles_multiple_matches() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("alpha.txt"), b"a").unwrap();
@@ -756,13 +782,6 @@ async fn compose_attachments_add_multiple_with_completion() {
     press(&mut app, KeyCode::Esc);
     assert!(app.overlay.is_none());
 
-    app.compose.as_mut().unwrap().focus = bail::keys::ComposeField::Subject;
-    press(&mut app, KeyCode::Char('j'));
-    assert_eq!(
-        app.compose.as_ref().unwrap().focus,
-        bail::keys::ComposeField::Attachments,
-        "attachments join the field order when present"
-    );
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(app.compose.as_ref().unwrap().attachment_sel, 1);
     press(&mut app, KeyCode::Char('x'));
@@ -930,39 +949,6 @@ async fn removing_a_message_keeps_the_cursor_nearby() {
         text.contains("Unified Inbox (1 unread / 1 total)"),
         "{text}"
     );
-}
-
-#[tokio::test]
-async fn compose_fields_support_readline_editing() {
-    let mut app = app();
-    press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Enter);
-    for c in "one two three".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    ctrl(&mut app, 'w');
-    assert_eq!(app.compose.as_ref().unwrap().to.value, "one two ");
-    ctrl(&mut app, 'a');
-    ctrl(&mut app, 'k');
-    assert_eq!(app.compose.as_ref().unwrap().to.value, "");
-    for c in "abc".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    ctrl(&mut app, 'a');
-    press(&mut app, KeyCode::End);
-    press(&mut app, KeyCode::Char('d'));
-    assert_eq!(app.compose.as_ref().unwrap().to.value, "abcd");
-
-    ctrl(&mut app, 'a');
-    ctrl(&mut app, 'k');
-    for c in "one two".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    app.on_key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
-    press(&mut app, KeyCode::Char('X'));
-    assert_eq!(app.compose.as_ref().unwrap().to.value, "one Xtwo");
-    press(&mut app, KeyCode::Enter);
-    assert!(!app.compose.as_ref().unwrap().editing);
 }
 
 #[tokio::test]
@@ -1204,86 +1190,6 @@ async fn reader_link_picker_extracts_plain_text_urls() {
     press(&mut app, KeyCode::Char('L'));
     let text = render(&mut app, 120, 40);
     assert!(text.contains("https://example.com/docs"), "{text}");
-}
-
-#[tokio::test]
-async fn compose_navigates_fields_with_jk_and_edits_on_enter() {
-    use bail::keys::ComposeField;
-    let mut app = app();
-    press(&mut app, KeyCode::Char('c'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::To);
-    assert!(!app.compose.as_ref().unwrap().editing);
-
-    press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Cc);
-    press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Bcc);
-    press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Subject);
-    press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Body);
-    press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::From);
-    press(&mut app, KeyCode::Char('j'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::To);
-
-    press(&mut app, KeyCode::Char('k'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::From);
-    press(&mut app, KeyCode::Char('k'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Body);
-    press(&mut app, KeyCode::Char('g'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::From);
-    press(&mut app, KeyCode::Char('G'));
-    assert_eq!(app.compose.as_ref().unwrap().focus, ComposeField::Body);
-
-    // Enter starts editing; Esc restores the previous value.
-    app.compose.as_mut().unwrap().focus = ComposeField::To;
-    press(&mut app, KeyCode::Enter);
-    assert!(app.compose.as_ref().unwrap().editing);
-    for c in "discard me".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    press(&mut app, KeyCode::Esc);
-    assert!(!app.compose.as_ref().unwrap().editing);
-    assert_eq!(app.compose.as_ref().unwrap().to.value, "");
-
-    press(&mut app, KeyCode::Enter);
-    for c in "keep".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    press(&mut app, KeyCode::Enter);
-    assert_eq!(app.compose.as_ref().unwrap().to.value, "keep");
-
-    // Body: Enter starts the editor, Ctrl+Enter commits, Esc reverts.
-    press(&mut app, KeyCode::Char('G'));
-    press(&mut app, KeyCode::Enter);
-    assert!(app.compose.as_ref().unwrap().editing);
-    assert_eq!(
-        app.compose.as_ref().unwrap().body.mode,
-        edtui::EditorMode::Insert
-    );
-    for c in "draft".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    press(&mut app, KeyCode::Esc);
-    assert!(!app.compose.as_ref().unwrap().editing);
-    assert_eq!(
-        app.compose.as_ref().unwrap().body_text(),
-        "draft",
-        "leaving body editing keeps the body text"
-    );
-
-    press(&mut app, KeyCode::Enter);
-    for c in "final".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
-    assert!(!app.compose.as_ref().unwrap().editing);
-    assert_eq!(
-        app.compose.as_ref().unwrap().body_text(),
-        "draftfinal",
-        "body retains text from both editing sessions"
-    );
 }
 
 #[tokio::test]
@@ -1614,49 +1520,6 @@ async fn account_settings_save_writes_config() {
 }
 
 #[tokio::test]
-async fn compose_ctrl_c_in_insert_mode_only_leaves_insert() {
-    use bail::keys::ComposeField;
-    let mut app = app();
-    press(&mut app, KeyCode::Char('c'));
-    for _ in 0..4 {
-        press(&mut app, KeyCode::Char('j'));
-    }
-    assert_eq!(
-        app.compose.as_ref().unwrap().focus,
-        ComposeField::Body,
-        "attachments are empty, so Subject advances to Body"
-    );
-    press(&mut app, KeyCode::Enter);
-    assert!(app.compose.as_ref().unwrap().editing);
-    assert_eq!(
-        app.compose.as_ref().unwrap().body.mode,
-        edtui::EditorMode::Insert
-    );
-    press(&mut app, KeyCode::Char('x'));
-    ctrl(&mut app, 'c');
-    assert!(app.compose.is_some(), "compose stays open");
-    assert!(app.overlay.is_none(), "no discard confirmation");
-    assert_eq!(
-        app.compose.as_ref().unwrap().body.mode,
-        edtui::EditorMode::Normal,
-        "Ctrl+C exits insert mode"
-    );
-
-    // Outside insert mode it leaves compose and saves the edited body as a draft.
-    ctrl(&mut app, 'c');
-    assert!(app.compose.is_none());
-    assert!(app.overlay.is_none(), "no discard confirmation");
-    let event = tokio::time::timeout(std::time::Duration::from_secs(1), app.events_rx.recv())
-        .await
-        .expect("draft append event")
-        .expect("event channel");
-    assert!(matches!(
-        event,
-        bail::app::AppEvent::DraftSaved { result: Ok(()), .. }
-    ));
-}
-
-#[tokio::test]
 async fn missing_password_opens_prompt() {
     let mut cfg = account_config();
     cfg.password.clear();
@@ -1694,12 +1557,7 @@ async fn compose_ctrl_q_discards_immediately() {
 async fn compose_ctrl_c_saves_body_changes_as_draft() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Char('G'));
-    press(&mut app, KeyCode::Enter);
-    for c in "changed body".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+    app.compose.as_mut().unwrap().body = "changed body".to_string();
     ctrl(&mut app, 'c');
     assert!(app.compose.is_none(), "compose closes after saving");
     assert!(app.overlay.is_none(), "no discard confirmation");
@@ -1729,12 +1587,7 @@ async fn compose_esc_and_q_abort_when_body_is_unchanged() {
 async fn compose_esc_saves_body_changes_as_draft() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Char('G'));
-    press(&mut app, KeyCode::Enter);
-    for c in "body edit".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+    app.compose.as_mut().unwrap().body = "body edit".to_string();
     press(&mut app, KeyCode::Esc);
     assert!(app.compose.is_none(), "compose closes after saving");
     assert!(app.overlay.is_none(), "no discard confirmation");
@@ -1753,13 +1606,7 @@ async fn compose_body_edits_are_appended_to_drafts() {
     let appends = Arc::new(std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new()));
     let mut app = app_with_appends(Some(appends.clone()));
     press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Char('G'));
-    press(&mut app, KeyCode::Enter);
-    for c in "draft body".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    // Leave body editing; a second Esc leaves compose and saves the draft.
-    press(&mut app, KeyCode::Esc);
+    app.compose.as_mut().unwrap().body = "draft body".to_string();
     press(&mut app, KeyCode::Esc);
     assert!(app.compose.is_none());
     let event = tokio::time::timeout(std::time::Duration::from_secs(1), app.events_rx.recv())
@@ -1778,64 +1625,11 @@ async fn compose_body_edits_are_appended_to_drafts() {
 }
 
 #[tokio::test]
-async fn compose_esc_keeps_body_text() {
+async fn compose_e_requests_external_editor() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Char('G'));
-    press(&mut app, KeyCode::Enter);
-    for c in "keep me".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    press(&mut app, KeyCode::Esc);
-    assert!(!app.compose.as_ref().unwrap().editing);
-    assert_eq!(app.compose.as_ref().unwrap().body_text(), "keep me");
-}
-
-#[tokio::test]
-async fn compose_body_commit_keys_work() {
-    let mut app = app();
-    press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Char('G'));
-    press(&mut app, KeyCode::Enter);
-    for c in "text".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
-    assert!(!app.compose.as_ref().unwrap().editing);
-    assert_eq!(app.compose.as_ref().unwrap().body_text(), "text");
-
-    press(&mut app, KeyCode::Enter);
-    ctrl(&mut app, 'g');
-    assert!(!app.compose.as_ref().unwrap().editing);
-}
-
-#[tokio::test]
-async fn compose_external_editor_shortcuts_are_received() {
-    for key in [
-        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL),
-        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::ALT),
-        KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE),
-    ] {
-        let mut app = app();
-        press(&mut app, KeyCode::Char('c'));
-        app.on_key(key);
-        assert!(
-            app.pending_external_edit,
-            "{key:?} must request the external editor"
-        );
-    }
-}
-
-#[tokio::test]
-async fn compose_header_edits_do_not_require_discard_confirmation() {
-    let mut app = app();
-    press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Enter);
-    press(&mut app, KeyCode::Char('x'));
-    press(&mut app, KeyCode::Enter);
-    press(&mut app, KeyCode::Esc);
-    assert!(app.compose.is_none(), "header-only edits abort immediately");
-    assert!(app.overlay.is_none());
+    press(&mut app, KeyCode::Char('e'));
+    assert!(app.pending_external_edit);
 }
 
 #[tokio::test]
