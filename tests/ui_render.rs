@@ -619,6 +619,29 @@ async fn space_selects_and_bulk_actions_apply_to_selection() {
 }
 
 #[tokio::test]
+async fn archive_records_undo_batch() {
+    let mut app = app();
+    let key = app.selected_key().expect("selected message");
+    press(&mut app, KeyCode::Char('e'));
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while app.undo.is_empty() {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let event = tokio::time::timeout(remaining, app.events_rx.recv())
+            .await
+            .expect("archive event timed out")
+            .expect("event channel closed");
+        app.on_event(event);
+    }
+    assert_eq!(app.undo.len(), 1, "one batch per user operation");
+    assert_eq!(app.undo[0].entries.len(), 1);
+    assert_eq!(app.undo[0].entries[0].key, key);
+    assert_eq!(app.undo[0].entries[0].dest, "Archive");
+    press(&mut app, KeyCode::Char('z'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("undoing…"), "{text}");
+}
+
+#[tokio::test]
 async fn folder_palette_preselects_active_folder() {
     let mut app = app();
     ctrl(&mut app, 'k');
@@ -960,6 +983,7 @@ async fn removing_a_message_keeps_the_cursor_nearby() {
         key: middle,
         action: bail::app::ActionKind::Archive,
         dest: Some("Archive".to_string()),
+        op: 0,
         result: Ok(()),
     });
     assert_eq!(app.visible.len(), 2);
@@ -985,6 +1009,7 @@ async fn removing_a_message_keeps_the_cursor_nearby() {
         key: last,
         action: bail::app::ActionKind::Archive,
         dest: Some("Archive".to_string()),
+        op: 0,
         result: Ok(()),
     });
     assert_eq!(app.visible.len(), 1);

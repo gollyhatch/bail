@@ -546,6 +546,45 @@ async fn watch_rescans_inbox_after_idle_activity() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn undo_moves_message_back() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(serve(listener, commands.clone(), true));
+
+    let mut account_cfg = config();
+    account_cfg.incoming.port = port;
+    let mail = bail::accounts::build_mail(0, &account_cfg, "secret");
+    let entry = bail::mail::UndoEntry {
+        key: bail::mail::MessageKey {
+            account: 0,
+            folder: "INBOX".to_string(),
+            uid: 2,
+        },
+        dest: "Trash".to_string(),
+        message_id: Some("<2@example.org>".to_string()),
+        subject: "Second seeded subject".to_string(),
+        sender: "Bob".to_string(),
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    bail::accounts::spawn_undo(&tx, vec![(0, mail.clone(), vec![entry])], 200);
+    let event = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("undo timed out")
+        .expect("event channel closed");
+    match event {
+        bail::app::AppEvent::UndoDone { restored, errors } => {
+            assert!(errors.is_empty(), "{errors:?}");
+            assert_eq!(restored.len(), 1);
+            assert_eq!(restored[0].folder, "INBOX");
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+    let joined = commands.lock().unwrap().join("\n");
+    assert!(joined.contains("UID MOVE 2 \"INBOX\""), "{joined}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn check_uses_password_command() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

@@ -256,6 +256,40 @@ pub struct MessageKey {
     pub uid: u32,
 }
 
+/// A message an action moved away, kept so the move can be reversed.
+#[derive(Clone, Debug)]
+pub struct UndoEntry {
+    pub key: MessageKey,
+    pub dest: String,
+    pub message_id: Option<String>,
+    pub subject: String,
+    pub sender: String,
+}
+
+/// Find the UID a moved message landed on in its destination folder.
+///
+/// The message id is authoritative; subject and sender are the fallback for
+/// servers or messages without one.
+pub fn match_undo_uid(envelopes: &[Envelope], entry: &UndoEntry) -> Option<u32> {
+    if let Some(target) = entry.message_id.as_deref() {
+        let target = mime::normalize_message_id(target);
+        let found = envelopes.iter().find(|envelope| {
+            envelope
+                .message_id
+                .as_deref()
+                .map(|id| mime::normalize_message_id(id).eq_ignore_ascii_case(&target))
+                .unwrap_or(false)
+        });
+        if let Some(envelope) = found {
+            return Some(envelope.uid);
+        }
+    }
+    envelopes
+        .iter()
+        .find(|envelope| envelope.subject == entry.subject && envelope.sender() == entry.sender)
+        .map(|envelope| envelope.uid)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flag {
     Seen,
@@ -527,5 +561,59 @@ mod tests {
     fn human_sizes() {
         assert_eq!(human_size(12), "12 B");
         assert_eq!(human_size(2048), "2.0 KiB");
+    }
+
+    fn undo_envelope(uid: u32, subject: &str, sender: &str, id: Option<&str>) -> Envelope {
+        Envelope {
+            uid,
+            subject: subject.to_string(),
+            from: vec![Mailbox {
+                name: None,
+                address: sender.to_string(),
+            }],
+            message_id: id.map(str::to_string),
+            ..Envelope::default()
+        }
+    }
+
+    fn undo_entry(subject: &str, sender: &str, id: Option<&str>) -> UndoEntry {
+        UndoEntry {
+            key: MessageKey {
+                account: 0,
+                folder: "INBOX".to_string(),
+                uid: 1,
+            },
+            dest: "Archive".to_string(),
+            message_id: id.map(str::to_string),
+            subject: subject.to_string(),
+            sender: sender.to_string(),
+        }
+    }
+
+    #[test]
+    fn undo_matches_the_message_id_before_the_subject() {
+        let envelopes = vec![
+            undo_envelope(4, "Same subject", "ann@example.org", Some("<other@x>")),
+            undo_envelope(9, "Renamed", "ann@example.org", Some("<target@x>")),
+        ];
+        let entry = undo_entry("Same subject", "ann@example.org", Some("target@x"));
+        assert_eq!(match_undo_uid(&envelopes, &entry), Some(9));
+    }
+
+    #[test]
+    fn undo_falls_back_to_subject_and_sender() {
+        let envelopes = vec![
+            undo_envelope(4, "Other", "bob@example.org", None),
+            undo_envelope(6, "Same subject", "ann@example.org", None),
+        ];
+        let entry = undo_entry("Same subject", "ann@example.org", None);
+        assert_eq!(match_undo_uid(&envelopes, &entry), Some(6));
+    }
+
+    #[test]
+    fn undo_without_a_match_returns_nothing() {
+        let envelopes = vec![undo_envelope(1, "Other", "bob@example.org", None)];
+        let entry = undo_entry("Same subject", "ann@example.org", Some("<gone@x>"));
+        assert_eq!(match_undo_uid(&envelopes, &entry), None);
     }
 }

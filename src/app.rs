@@ -84,7 +84,13 @@ pub enum AppEvent {
         key: MessageKey,
         action: ActionKind,
         dest: Option<String>,
+        /// Groups the actions of one user operation for undo.
+        op: u64,
         result: Result<(), String>,
+    },
+    UndoDone {
+        restored: Vec<MessageKey>,
+        errors: Vec<String>,
     },
     SendDone {
         account: AccountId,
@@ -147,6 +153,12 @@ pub struct Toast {
     pub created: Instant,
 }
 
+#[derive(Debug)]
+pub struct UndoBatch {
+    pub id: u64,
+    pub entries: Vec<crate::mail::UndoEntry>,
+}
+
 pub struct App {
     pub config: Config,
     pub config_path: PathBuf,
@@ -160,6 +172,9 @@ pub struct App {
     pub compose: Option<ui::compose::ComposeState>,
     pub overlay: Option<Overlay>,
     pub pending: HashSet<MessageKey>,
+    /// Completed move batches, oldest first; `z` reverses the last one.
+    pub undo: Vec<UndoBatch>,
+    next_op: u64,
     pub bodies: HashMap<MessageKey, ParsedMessage>,
     pub folder_cache: HashMap<(AccountId, String), Vec<Envelope>>,
     pub selected_folder: Option<(AccountId, String)>,
@@ -244,6 +259,8 @@ impl App {
             compose: None,
             overlay: None,
             pending: HashSet::new(),
+            undo: Vec::new(),
+            next_op: 0,
             bodies: HashMap::new(),
             folder_cache: HashMap::new(),
             selected_folder: None,
@@ -691,6 +708,7 @@ impl App {
             Action::ToggleFlag => self.toggle_flag_current(),
             Action::ToggleRead => self.toggle_read_current(),
             Action::MoveTo => self.move_current(),
+            Action::Undo => self.undo_last(),
             Action::Attachments => self.open_attachments(),
             Action::OpenLinks => self.open_link_picker(),
             Action::ToggleImages => self.toggle_images(),
@@ -1077,15 +1095,28 @@ impl App {
                 key,
                 action,
                 dest,
+                op,
                 result,
             } => {
                 self.pending.remove(&key);
                 match result {
-                    Ok(()) => self.action_succeeded(&key, action, dest.as_deref()),
+                    Ok(()) => self.action_succeeded(&key, action, dest.as_deref(), op),
                     Err(error) => {
                         self.action_failed(&key, action, error);
                     }
                 }
+            }
+            AppEvent::UndoDone { restored, errors } => {
+                if !errors.is_empty() {
+                    self.toast(ToastKind::Error, errors.join("; "));
+                }
+                if !restored.is_empty() {
+                    self.toast(
+                        ToastKind::Success,
+                        format!("restored {} message(s)", restored.len()),
+                    );
+                }
+                self.refresh_all();
             }
             AppEvent::SendDone {
                 account,
@@ -1776,8 +1807,9 @@ impl App {
     ) {
         match (move_keys.is_empty(), entry.account, entry.folder) {
             (false, _, Some(folder)) => {
+                let op = self.next_op();
                 for key in move_keys {
-                    self.start_move(key, folder.clone(), ActionKind::Move);
+                    self.start_move(key, folder.clone(), ActionKind::Move, op);
                 }
                 self.bulk.clear();
             }
@@ -1805,12 +1837,18 @@ impl App {
 
     fn execute_confirm(&mut self, intent: ConfirmIntent) {
         match intent {
-            ConfirmIntent::DeletePermanently(key) => self.start_delete_permanent(key),
+            ConfirmIntent::DeletePermanently(key) => {
+                let op = self.next_op();
+                self.start_delete_permanent(key, op);
+            }
             ConfirmIntent::BulkDelete(plans) => {
+                let op = self.next_op();
                 for (key, plan) in plans {
                     match plan {
-                        DeletePlan::Permanent => self.start_delete_permanent(key),
-                        DeletePlan::Trash(dest) => self.start_move(key, dest, ActionKind::Delete),
+                        DeletePlan::Permanent => self.start_delete_permanent(key, op),
+                        DeletePlan::Trash(dest) => {
+                            self.start_move(key, dest, ActionKind::Delete, op)
+                        }
                     }
                 }
                 self.bulk.clear();
@@ -2227,7 +2265,7 @@ impl App {
         if send_server && !pop3 {
             let add: Vec<Flag> = if seen { vec![Flag::Seen] } else { Vec::new() };
             let remove: Vec<Flag> = if seen { Vec::new() } else { vec![Flag::Seen] };
-            self.spawn_action(key, ActionKind::Read, add, remove, None);
+            self.spawn_action(key, ActionKind::Read, add, remove, None, 0);
         }
         self.refresh_visible();
     }
@@ -2417,7 +2455,7 @@ impl App {
             } else {
                 (Vec::new(), vec![Flag::Flagged])
             };
-            self.spawn_action(key, ActionKind::Flag, add, remove, None);
+            self.spawn_action(key, ActionKind::Flag, add, remove, None, 0);
         }
         self.refresh_visible();
         if bulk_active {
@@ -2446,7 +2484,10 @@ impl App {
             }
             let trash = self.trash_folder_of(key.account);
             match trash {
-                Some(dest) => self.start_move(key, dest, ActionKind::Delete),
+                Some(dest) => {
+                    let op = self.next_op();
+                    self.start_move(key, dest, ActionKind::Delete, op);
+                }
                 None => self.toast(
                     ToastKind::Warning,
                     "No Trash folder found; set trash_folder in config",
@@ -2478,9 +2519,10 @@ impl App {
         if plans.iter().any(|(_, plan)| *plan == DeletePlan::Permanent) {
             self.open_confirm(ConfirmIntent::BulkDelete(plans));
         } else {
+            let op = self.next_op();
             for (key, plan) in plans {
                 if let DeletePlan::Trash(dest) = plan {
-                    self.start_move(key, dest, ActionKind::Delete);
+                    self.start_move(key, dest, ActionKind::Delete, op);
                 }
             }
             self.bulk.clear();
@@ -2534,6 +2576,7 @@ impl App {
         }
         let mut pop3_skipped = false;
         let mut missing_folder = false;
+        let op = self.next_op();
         for key in keys {
             if self.is_pop3(&key) {
                 pop3_skipped = true;
@@ -2541,7 +2584,7 @@ impl App {
             }
             let dest = self.archive_folder_of(key.account);
             match dest {
-                Some(dest) => self.start_move(key, dest, ActionKind::Archive),
+                Some(dest) => self.start_move(key, dest, ActionKind::Archive, op),
                 None => missing_folder = true,
             }
         }
@@ -2590,15 +2633,15 @@ impl App {
         self.open_folder_palette(keys);
     }
 
-    fn start_move(&mut self, key: MessageKey, dest: String, action: ActionKind) {
+    fn start_move(&mut self, key: MessageKey, dest: String, action: ActionKind, op: u64) {
         if key.folder == dest {
             return;
         }
-        self.spawn_action(key, action, Vec::new(), Vec::new(), Some(dest));
+        self.spawn_action(key, action, Vec::new(), Vec::new(), Some(dest), op);
     }
 
-    fn start_delete_permanent(&mut self, key: MessageKey) {
-        self.spawn_action(key, ActionKind::Delete, Vec::new(), Vec::new(), None);
+    fn start_delete_permanent(&mut self, key: MessageKey, op: u64) {
+        self.spawn_action(key, ActionKind::Delete, Vec::new(), Vec::new(), None, op);
     }
 
     fn spawn_action(
@@ -2608,6 +2651,7 @@ impl App {
         add: Vec<Flag>,
         remove: Vec<Flag>,
         dest: Option<String>,
+        op: u64,
     ) {
         if !self.pending.insert(key.clone()) {
             return;
@@ -2641,22 +2685,40 @@ impl App {
                 key: event_key,
                 action,
                 dest: event_dest,
+                op,
                 result,
             });
         });
     }
 
-    fn action_succeeded(&mut self, key: &MessageKey, action: ActionKind, dest: Option<&str>) {
+    fn action_succeeded(
+        &mut self,
+        key: &MessageKey,
+        action: ActionKind,
+        dest: Option<&str>,
+        op: u64,
+    ) {
         match action {
             ActionKind::Read | ActionKind::Flag => {}
             ActionKind::Delete | ActionKind::Archive | ActionKind::Move => {
-                let was_unread = self
-                    .visible
-                    .iter()
-                    .find(|item| item.key == *key)
+                let removed = self.visible.iter().find(|item| item.key == *key).cloned();
+                let was_unread = removed
+                    .as_ref()
                     .map(|item| !item.envelope.flags.seen)
                     .unwrap_or(false);
                 let removed_index = self.visible.iter().position(|item| item.key == *key);
+                if let (Some(item), Some(dest)) = (removed.as_ref(), dest) {
+                    self.record_undo(
+                        op,
+                        crate::mail::UndoEntry {
+                            key: key.clone(),
+                            dest: dest.to_string(),
+                            message_id: item.envelope.message_id.clone(),
+                            subject: item.envelope.subject.clone(),
+                            sender: item.envelope.sender(),
+                        },
+                    );
+                }
                 if was_unread {
                     self.adjust_unread(key.account, &key.folder, -1);
                 }
@@ -2688,6 +2750,57 @@ impl App {
                 );
             }
         }
+    }
+
+    /// Start a fresh operation id, grouping every action of one user gesture.
+    fn next_op(&mut self) -> u64 {
+        self.next_op += 1;
+        self.next_op
+    }
+
+    /// Attach a completed move to the batch opened for this operation.
+    fn record_undo(&mut self, op: u64, entry: crate::mail::UndoEntry) {
+        if let Some(batch) = self.undo.last_mut()
+            && batch.id == op
+        {
+            batch.entries.push(entry);
+            return;
+        }
+        self.undo.push(UndoBatch {
+            id: op,
+            entries: vec![entry],
+        });
+        if self.undo.len() > 10 {
+            self.undo.remove(0);
+        }
+    }
+
+    /// Move the messages of the last completed batch back where they came from.
+    fn undo_last(&mut self) {
+        let Some(batch) = self.undo.pop() else {
+            self.toast(ToastKind::Info, "nothing to undo");
+            return;
+        };
+        let mut grouped: HashMap<AccountId, Vec<crate::mail::UndoEntry>> = HashMap::new();
+        for entry in batch.entries {
+            grouped.entry(entry.key.account).or_default().push(entry);
+        }
+        let mut jobs: Vec<(
+            AccountId,
+            Arc<dyn crate::mail::MailAccount>,
+            Vec<crate::mail::UndoEntry>,
+        )> = Vec::new();
+        for (account, entries) in grouped {
+            if let Some(runtime) = self.accounts.get(account) {
+                jobs.push((account, runtime.mail.clone(), entries));
+            }
+        }
+        if jobs.is_empty() {
+            self.toast(ToastKind::Warning, "nothing to undo");
+            return;
+        }
+        accounts::spawn_undo(&self.events_tx, jobs, self.config.page_size);
+        self.toast(ToastKind::Info, "undoing…");
     }
 
     fn remove_message(&mut self, key: &MessageKey) {

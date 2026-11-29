@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -8,7 +9,9 @@ use crate::app::AppEvent;
 use crate::config::AccountConfig;
 use crate::mail::imap::ImapAccount;
 use crate::mail::pop3::Pop3Account;
-use crate::mail::{AccountId, Envelope, Folder, FolderOverrides, MailAccount, MessageKey};
+use crate::mail::{
+    AccountId, Envelope, Folder, FolderOverrides, MailAccount, MessageKey, UndoEntry,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountStatus {
@@ -281,5 +284,46 @@ pub fn spawn_draft_append(
             .await
             .map_err(|e| e.to_string());
         let _ = tx.send(AppEvent::DraftSaved { account, result });
+    });
+}
+
+/// Move a previously moved batch back, grouped by destination folder.
+pub fn spawn_undo(
+    tx: &UnboundedSender<AppEvent>,
+    jobs: Vec<(AccountId, Arc<dyn MailAccount>, Vec<UndoEntry>)>,
+    limit: usize,
+) {
+    let tx = tx.clone();
+    tokio::spawn(async move {
+        let mut restored = Vec::new();
+        let mut errors = Vec::new();
+        for (_, mail, entries) in jobs {
+            let mut by_dest: HashMap<String, Vec<UndoEntry>> = HashMap::new();
+            for entry in entries {
+                by_dest.entry(entry.dest.clone()).or_default().push(entry);
+            }
+            for (dest, entries) in by_dest {
+                let envelopes = match mail.fetch_envelopes(&dest, limit).await {
+                    Ok(envelopes) => envelopes,
+                    Err(error) => {
+                        for entry in &entries {
+                            errors.push(format!("{}: {error}", entry.subject));
+                        }
+                        continue;
+                    }
+                };
+                for entry in entries {
+                    let Some(uid) = crate::mail::match_undo_uid(&envelopes, &entry) else {
+                        errors.push(format!("{}: not found in {dest}", entry.subject));
+                        continue;
+                    };
+                    match mail.move_message(&dest, uid, &entry.key.folder).await {
+                        Ok(()) => restored.push(entry.key),
+                        Err(error) => errors.push(format!("{}: {error}", entry.subject)),
+                    }
+                }
+            }
+        }
+        let _ = tx.send(AppEvent::UndoDone { restored, errors });
     });
 }
