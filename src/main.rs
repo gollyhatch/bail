@@ -20,6 +20,8 @@ struct Cli {
 enum Command {
     /// Send a message without starting the TUI; body is read from stdin
     Send(SendArgs),
+    /// Check configured inboxes and notify about new mail
+    Check,
 }
 
 fn init_tracing() -> Option<tracing_appender::non_blocking::WorkerGuard> {
@@ -61,22 +63,34 @@ fn main() -> ExitCode {
         }
     };
 
-    if let Some(Command::Send(args)) = cli.command {
-        let mut body = String::new();
-        if let Err(error) = std::io::stdin().read_to_string(&mut body) {
-            eprintln!("bail: cannot read message body from stdin: {error}");
-            return ExitCode::FAILURE;
+    match cli.command {
+        Some(Command::Send(args)) => {
+            let mut body = String::new();
+            if let Err(error) = std::io::stdin().read_to_string(&mut body) {
+                eprintln!("bail: cannot read message body from stdin: {error}");
+                return ExitCode::FAILURE;
+            }
+            return match runtime.block_on(bail::cli::send(&config, args, body)) {
+                Ok(()) => {
+                    println!("Message sent");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("bail: send: {error}");
+                    ExitCode::FAILURE
+                }
+            };
         }
-        return match runtime.block_on(bail::cli::send(&config, args, body)) {
-            Ok(()) => {
-                println!("Message sent");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("bail: send: {error}");
-                ExitCode::FAILURE
-            }
-        };
+        Some(Command::Check) => {
+            return match runtime.block_on(bail::cli::check(&config)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("bail: check: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        None => {}
     }
 
     let result: anyhow::Result<()> = runtime.block_on(async {
@@ -107,6 +121,12 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_check_command() {
+        let cli = Cli::try_parse_from(["bail", "check"]).unwrap();
+        assert!(matches!(cli.command, Some(Command::Check)));
+    }
 
     #[test]
     fn parses_repeatable_send_options() {

@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
 use clap::{ArgAction, Args};
+use serde::{Deserialize, Serialize};
 
 use crate::config::{AccountConfig, Config, Identity};
-use crate::mail::OutgoingMessage;
+use crate::mail::{Envelope, OutgoingMessage};
 
 #[derive(Args, Debug)]
 pub struct SendArgs {
@@ -120,6 +124,124 @@ pub async fn send(config: &Config, args: SendArgs, body: String) -> Result<(), S
     Ok(())
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SeenCache {
+    seen: BTreeSet<String>,
+}
+
+fn cache_path() -> Result<PathBuf, String> {
+    let dir = dirs::cache_dir().ok_or_else(|| "cannot locate XDG cache directory".to_string())?;
+    Ok(dir.join("bail").join("check-seen.json"))
+}
+
+fn load_cache(path: &Path) -> Result<SeenCache, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|error| format!("cannot parse {}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(SeenCache::default()),
+        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+    }
+}
+
+fn save_cache(path: &Path, cache: &SeenCache) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    let bytes = serde_json::to_vec_pretty(cache)
+        .map_err(|error| format!("cannot serialize seen-mail cache: {error}"))?;
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes)
+        .map_err(|error| format!("cannot write {}: {error}", tmp.display()))?;
+    std::fs::rename(&tmp, path)
+        .map_err(|error| format!("cannot replace {}: {error}", path.display()))?;
+    Ok(())
+}
+
+fn mail_key(account: &AccountConfig, envelope: &Envelope) -> String {
+    let id = envelope
+        .uidl
+        .as_deref()
+        .map(|uidl| format!("uidl:{uidl}"))
+        .unwrap_or_else(|| format!("uid:{}", envelope.uid));
+    format!(
+        "{}\u{1f}{}\u{1f}INBOX\u{1f}{id}",
+        account.name, account.email
+    )
+}
+
+async fn notify(account: &AccountConfig, envelope: &Envelope) -> Result<(), String> {
+    let subject = if envelope.subject.trim().is_empty() {
+        "(no subject)"
+    } else {
+        envelope.subject.trim()
+    };
+    let summary = format!("New mail: {subject}");
+    let body = format!("{} · {}", envelope.sender(), account.name);
+    tokio::task::spawn_blocking(move || {
+        notify_rust::Notification::new()
+            .appname("bail")
+            .summary(&summary)
+            .body(&body)
+            .icon("mail-unread")
+            .show()
+            .map(|_| ())
+            .map_err(|error| format!("notification failed: {error}"))
+    })
+    .await
+    .map_err(|error| format!("notification task failed: {error}"))?
+}
+
+pub async fn check(config: &Config) -> Result<(), String> {
+    if config.accounts.is_empty() {
+        return Err("no accounts configured".to_string());
+    }
+    let path = cache_path()?;
+    let mut cache = load_cache(&path)?;
+    let mut errors = Vec::new();
+    for (index, account) in config.accounts.iter().enumerate() {
+        let password = account.incoming_password();
+        if password.is_empty() {
+            errors.push(format!("{}: incoming password is empty", account.name));
+            continue;
+        }
+        let mail = crate::accounts::build_mail(index, account, password);
+        match mail.fetch_envelopes("INBOX", config.page_size).await {
+            Ok(envelopes) => {
+                for envelope in envelopes.iter().rev() {
+                    let key = mail_key(account, envelope);
+                    if cache.seen.contains(&key) {
+                        continue;
+                    }
+                    let subject = if envelope.subject.trim().is_empty() {
+                        "(no subject)"
+                    } else {
+                        envelope.subject.trim()
+                    };
+                    println!(
+                        "New mail: {subject} — {} ({})",
+                        envelope.sender(),
+                        account.name
+                    );
+                    match notify(account, envelope).await {
+                        Ok(()) => {
+                            cache.seen.insert(key);
+                        }
+                        Err(error) => errors.push(format!("{}: {error}", account.name)),
+                    }
+                }
+            }
+            Err(error) => errors.push(format!("{}: {error}", account.name)),
+        }
+    }
+    save_cache(&path, &cache)?;
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +306,32 @@ mod tests {
         let (account, identity) = select_identity(&config, None).unwrap();
         assert_eq!(account.name, "one");
         assert_eq!(identity.email, "first@example.com");
+    }
+
+    #[test]
+    fn seen_cache_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("check-seen.json");
+        let mut cache = SeenCache::default();
+        cache.seen.insert("one".to_string());
+        cache.seen.insert("two".to_string());
+        save_cache(&path, &cache).unwrap();
+        let loaded = load_cache(&path).unwrap();
+        assert_eq!(loaded.seen, cache.seen);
+    }
+
+    #[test]
+    fn mail_keys_include_account_and_stable_id() {
+        let account = account("one", "First", "first@example.com");
+        let mut envelope = Envelope {
+            uid: 7,
+            ..Envelope::default()
+        };
+        let by_uid = mail_key(&account, &envelope);
+        envelope.uidl = Some("stable".to_string());
+        let by_uidl = mail_key(&account, &envelope);
+        assert_ne!(by_uid, by_uidl);
+        assert!(by_uidl.contains("first@example.com"));
+        assert!(by_uidl.contains("stable"));
     }
 }
