@@ -3,7 +3,10 @@ use mail_parser::{AddressList, MessageParser};
 
 use crate::config::Identity;
 
-use super::{Attachment, ComposeDraft, Envelope, Flags, Mailbox, ParsedMessage, sanitize_filename};
+use super::{
+    Attachment, ComposeDraft, Envelope, Flags, Mailbox, ParsedMessage, Unsubscribe,
+    sanitize_filename,
+};
 
 fn convert_mailbox(mb: mail_parser::Mailbox<'_>) -> Option<Mailbox> {
     let address = mb.address()?.to_string();
@@ -49,10 +52,84 @@ pub fn parse_headers(raw: &[u8], fallback_date: Option<DateTime<Utc>>) -> Envelo
     envelope_from_message(&message, fallback_date)
 }
 
+fn raw_header(message: &mail_parser::Message, name: &str) -> Option<String> {
+    message
+        .headers()
+        .get(name)
+        .map(|header| {
+            String::from_utf8_lossy(header.raw_value())
+                .trim()
+                .to_string()
+        })
+        .filter(|value| !value.is_empty())
+}
+
+fn unsubscribe_targets(raw: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    let candidates: Vec<&str> = if raw.contains('<') {
+        raw.split('<')
+            .skip(1)
+            .filter_map(|part| part.split_once('>').map(|(value, _)| value))
+            .collect()
+    } else {
+        raw.split(',').collect()
+    };
+    for candidate in candidates {
+        let target = candidate.trim();
+        let lower = target.to_ascii_lowercase();
+        if (lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("mailto:"))
+            && !targets.iter().any(|existing| existing == target)
+        {
+            targets.push(target.to_string());
+        }
+    }
+    targets
+}
+
+fn newsletter_metadata(message: &mail_parser::Message) -> (bool, Option<Unsubscribe>) {
+    let raw_unsubscribe = raw_header(message, "List-Unsubscribe").unwrap_or_default();
+    let targets = unsubscribe_targets(&raw_unsubscribe);
+    let mut http = Vec::new();
+    let mut mailto = Vec::new();
+    for target in targets {
+        if target.to_ascii_lowercase().starts_with("mailto:") {
+            mailto.push(target);
+        } else {
+            http.push(target);
+        }
+    }
+    let one_click = raw_header(message, "List-Unsubscribe-Post").is_some_and(|value| {
+        value
+            .to_ascii_lowercase()
+            .contains("list-unsubscribe=one-click")
+    });
+    let precedence = raw_header(message, "Precedence")
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    let newsletter = !http.is_empty()
+        || !mailto.is_empty()
+        || raw_header(message, "List-Id").is_some()
+        || raw_header(message, "List-Post").is_some()
+        || matches!(precedence.as_str(), "bulk" | "list" | "junk");
+    let unsubscribe = if http.is_empty() && mailto.is_empty() {
+        None
+    } else {
+        Some(Unsubscribe {
+            http,
+            mailto,
+            one_click,
+        })
+    };
+    (newsletter, unsubscribe)
+}
+
 fn envelope_from_message(
     message: &mail_parser::Message,
     fallback_date: Option<DateTime<Utc>>,
 ) -> Envelope {
+    let (newsletter, unsubscribe) = newsletter_metadata(message);
     let subject = message
         .subject()
         .map(|s| s.trim().to_string())
@@ -77,6 +154,8 @@ fn envelope_from_message(
             .in_reply_to()
             .and_then(|l| l.first().map(normalize_message_id)),
         references: references.iter().map(|r| normalize_message_id(r)).collect(),
+        newsletter,
+        unsubscribe,
     }
 }
 
@@ -402,6 +481,23 @@ aGVsbG8=\r\n\
             Some("<root@example.com>")
         );
         assert_eq!(parsed.headers[0].0, "From");
+    }
+
+    #[test]
+    fn detects_newsletter_unsubscribe_metadata() {
+        let raw = b"From: News <news@example.com>\r\n\
+To: me@example.com\r\n\
+Subject: Weekly\r\n\
+List-Id: <weekly.example.com>\r\n\
+List-Unsubscribe: <https://example.com/unsub?id=1>, <mailto:unsub@example.com?subject=unsubscribe>\r\n\
+List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\
+\r\nbody\r\n";
+        let parsed = parse_message(raw, None);
+        assert!(parsed.envelope.newsletter);
+        let unsubscribe = parsed.envelope.unsubscribe.expect("unsubscribe metadata");
+        assert_eq!(unsubscribe.http, ["https://example.com/unsub?id=1"]);
+        assert_eq!(unsubscribe.mailto.len(), 1);
+        assert!(unsubscribe.one_click);
     }
 
     #[test]

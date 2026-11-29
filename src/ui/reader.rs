@@ -352,7 +352,12 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     }
 
     let note = u16::from(reader.html_rendered);
-    let header_height = (headers.len() as u16 + note + 1).min(content.height.saturating_sub(1));
+    let newsletter = reader
+        .message
+        .as_ref()
+        .is_some_and(|message| message.envelope.newsletter) as u16;
+    let header_height =
+        (headers.len() as u16 + note + newsletter + 1).min(content.height.saturating_sub(1));
     let [header_area, body_area] =
         Layout::vertical([Constraint::Length(header_height), Constraint::Min(1)]).areas(content);
     let gallery_height = if app.images_enabled {
@@ -394,6 +399,16 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             "HTML mail rendered as text",
             styles.info,
         )));
+    }
+    if let Some(message) = reader.message.as_ref()
+        && message.envelope.newsletter
+    {
+        let label = if message.envelope.unsubscribe.is_some() {
+            "Newsletter · U unsubscribe"
+        } else {
+            "Newsletter"
+        };
+        header_lines.push(Line::from(Span::styled(label, styles.warning)));
     }
     header_lines.push(Line::from(Span::styled(
         "─".repeat(content.width as usize),

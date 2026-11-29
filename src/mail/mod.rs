@@ -72,6 +72,13 @@ impl Mailbox {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unsubscribe {
+    pub http: Vec<String>,
+    pub mailto: Vec<String>,
+    pub one_click: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Envelope {
     pub uid: u32,
@@ -86,6 +93,8 @@ pub struct Envelope {
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
+    pub newsletter: bool,
+    pub unsubscribe: Option<Unsubscribe>,
 }
 
 impl Default for Envelope {
@@ -103,6 +112,8 @@ impl Default for Envelope {
             message_id: None,
             in_reply_to: None,
             references: Vec::new(),
+            newsletter: false,
+            unsubscribe: None,
         }
     }
 }

@@ -156,6 +156,8 @@ fn envelope(uid: u32, subject: &str, seen: bool) -> Envelope {
         message_id: Some("<m1@example.org>".to_string()),
         in_reply_to: None,
         references: Vec::new(),
+        newsletter: false,
+        unsubscribe: None,
     }
 }
 
@@ -1144,6 +1146,28 @@ async fn mailto_link_opens_compose_with_prefilled_fields() {
     assert_eq!(compose.to.value, "alice@example.com");
     assert_eq!(compose.subject.value, "Hello There");
     assert_eq!(compose.body_text(), "Body text");
+}
+
+#[tokio::test]
+async fn newsletter_reader_shows_unsubscribe_hint() {
+    let mut app = app();
+    let key = bail::mail::MessageKey {
+        account: 0,
+        folder: "INBOX".to_string(),
+        uid: 2,
+    };
+    let mut message = parsed(2, "Second seeded subject");
+    message.envelope.newsletter = true;
+    message.envelope.unsubscribe = Some(bail::mail::Unsubscribe {
+        http: vec!["https://example.com/unsubscribe".to_string()],
+        mailto: Vec::new(),
+        one_click: false,
+    });
+    app.bodies.insert(key, message);
+    press(&mut app, KeyCode::Enter);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Newsletter"), "{text}");
+    assert!(text.contains("U unsubscribe"), "{text}");
 }
 
 #[tokio::test]

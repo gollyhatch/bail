@@ -76,6 +76,7 @@ const SECTIONS: &[Section] = &[
             ("a", "save attachment"),
             ("i", "toggle images"),
             ("L", "open link list"),
+            ("U", "unsubscribe from newsletter"),
             ("q", "back to list"),
             ("h", "back to list"),
             ("Esc", "back to list"),

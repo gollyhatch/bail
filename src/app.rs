@@ -682,6 +682,7 @@ impl App {
             Action::Attachments => self.open_attachments(),
             Action::OpenLinks => self.open_link_picker(),
             Action::ToggleImages => self.toggle_images(),
+            Action::Unsubscribe => self.unsubscribe_current(),
             _ => {}
         }
     }
@@ -3015,6 +3016,69 @@ impl App {
             }
             self.toast(ToastKind::Info, "images off");
         }
+    }
+
+    fn unsubscribe_current(&mut self) {
+        let Some(message) = self
+            .reader
+            .as_ref()
+            .and_then(|reader| reader.message.as_ref())
+        else {
+            self.toast(ToastKind::Info, "message is still loading");
+            return;
+        };
+        let Some(unsubscribe) = message.envelope.unsubscribe.clone() else {
+            self.toast(ToastKind::Info, "this message has no unsubscribe link");
+            return;
+        };
+        if let Some(url) = unsubscribe
+            .http
+            .iter()
+            .find(|url| url.starts_with("https://"))
+            .or_else(|| unsubscribe.http.first())
+        {
+            if unsubscribe.one_click && url.starts_with("https://") {
+                let url = url.clone();
+                let tx = self.events_tx.clone();
+                self.toast(ToastKind::Info, "unsubscribing…");
+                tokio::spawn(async move {
+                    let result = reqwest::Client::builder()
+                        .timeout(Duration::from_secs(15))
+                        .build()
+                        .map_err(|error| error.to_string());
+                    let result = match result {
+                        Ok(client) => client
+                            .post(&url)
+                            .header("Content-Type", "application/x-www-form-urlencoded")
+                            .body("List-Unsubscribe=One-Click")
+                            .send()
+                            .await
+                            .map_err(|error| error.to_string())
+                            .and_then(|response| {
+                                if response.status().is_success() {
+                                    Ok(())
+                                } else {
+                                    Err(format!("unsubscribe returned {}", response.status()))
+                                }
+                            }),
+                        Err(error) => Err(error),
+                    };
+                    let (kind, text) = match result {
+                        Ok(()) => (ToastKind::Success, "unsubscribed".to_string()),
+                        Err(error) => (ToastKind::Error, format!("unsubscribe failed: {error}")),
+                    };
+                    let _ = tx.send(AppEvent::ShowToast { kind, text });
+                });
+            } else {
+                self.open_external_link(url.clone());
+            }
+            return;
+        }
+        if let Some(mailto) = unsubscribe.mailto.first() {
+            self.open_mailto(mailto);
+            return;
+        }
+        self.toast(ToastKind::Info, "no unsubscribe target");
     }
 
     fn open_link_picker(&mut self) {
