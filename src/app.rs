@@ -23,7 +23,7 @@ use crate::mail::{
 pub use crate::state::ToastKind;
 use crate::state::{
     AttachmentPickerState, ConfirmIntent, ConfirmState, DeletePlan, FilterPrompt, HelpState,
-    Overlay, PasswordPrompt, TextField, TextPromptPurpose, TextPromptState, View,
+    Overlay, PasswordPrompt, TextField, View,
 };
 use crate::theme::AppTheme;
 use crate::ui;
@@ -1564,20 +1564,83 @@ impl App {
                     self.overlay = Some(Overlay::Password(state));
                 }
             },
-            Overlay::TextPrompt(mut state) => match keys::text_prompt_action(&key) {
-                Action::Confirm => match self.add_attachment_from_path(&state.input.value) {
-                    Ok(()) => {}
-                    Err(error) => {
-                        state.error = Some(error);
-                        self.overlay = Some(Overlay::TextPrompt(state));
+            Overlay::AttachmentPath(mut state) => {
+                use crate::ui::attachment_prompt::expand_path;
+                match key.code {
+                    KeyCode::Esc => {}
+                    KeyCode::Enter => {
+                        let target = state
+                            .selected_path()
+                            .map(std::path::Path::to_path_buf)
+                            .or_else(|| {
+                                let raw = state.input.value.trim();
+                                if raw.is_empty() {
+                                    None
+                                } else {
+                                    Some(expand_path(raw))
+                                }
+                            });
+                        let Some(target) = target else {
+                            state.error = Some("enter a file path".to_string());
+                            self.overlay = Some(Overlay::AttachmentPath(state));
+                            return;
+                        };
+                        if target.is_dir() {
+                            state.complete(&target);
+                            self.overlay = Some(Overlay::AttachmentPath(state));
+                        } else {
+                            let raw = target.to_string_lossy().to_string();
+                            match self.add_attachment_from_path(&raw) {
+                                Ok(()) => {
+                                    self.toast(
+                                        ToastKind::Info,
+                                        format!(
+                                            "attached {}",
+                                            target
+                                                .file_name()
+                                                .map(|name| name.to_string_lossy().to_string())
+                                                .unwrap_or(raw)
+                                        ),
+                                    );
+                                    state.clear();
+                                    self.overlay = Some(Overlay::AttachmentPath(state));
+                                }
+                                Err(error) => {
+                                    state.error = Some(error);
+                                    self.overlay = Some(Overlay::AttachmentPath(state));
+                                }
+                            }
+                        }
                     }
-                },
-                Action::CancelOverlay => {}
-                action => {
-                    let _ = ui::compose::edit_field(&mut state.input, action);
-                    self.overlay = Some(Overlay::TextPrompt(state));
+                    KeyCode::Tab => {
+                        state.tab_complete();
+                        self.overlay = Some(Overlay::AttachmentPath(state));
+                    }
+                    KeyCode::Up => {
+                        state.move_selection(false);
+                        self.overlay = Some(Overlay::AttachmentPath(state));
+                    }
+                    KeyCode::Down => {
+                        state.move_selection(true);
+                        self.overlay = Some(Overlay::AttachmentPath(state));
+                    }
+                    KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        state.move_selection(false);
+                        self.overlay = Some(Overlay::AttachmentPath(state));
+                    }
+                    KeyCode::Char('n') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        state.move_selection(true);
+                        self.overlay = Some(Overlay::AttachmentPath(state));
+                    }
+                    _ => {
+                        let action = keys::text_prompt_action(&key);
+                        if ui::compose::edit_field(&mut state.input, action) {
+                            state.refresh();
+                        }
+                        self.overlay = Some(Overlay::AttachmentPath(state));
+                    }
                 }
-            },
+            }
             Overlay::AttachmentPicker(mut state) => match keys::attachment_action(&key) {
                 Action::MoveDown => {
                     if !state.names.is_empty() {
@@ -2873,11 +2936,9 @@ impl App {
             return;
         }
         if ctrl && key.code == KeyCode::Char('o') {
-            self.overlay = Some(Overlay::TextPrompt(TextPromptState {
-                purpose: TextPromptPurpose::AttachmentPath,
-                input: TextField::new(String::new()),
-                error: None,
-            }));
+            self.overlay = Some(Overlay::AttachmentPath(
+                crate::ui::attachment_prompt::AttachmentPathState::new(),
+            ));
             return;
         }
         if ctrl && key.code == KeyCode::Char('x') {

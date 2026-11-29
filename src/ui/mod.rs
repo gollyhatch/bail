@@ -1,3 +1,4 @@
+pub mod attachment_prompt;
 pub mod compose;
 pub mod folder_palette;
 pub mod help;
@@ -332,9 +333,15 @@ fn render_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
                 .unwrap_or_default();
             modal::render_password(state, &name, frame, area, &styles);
         }
-        Some(Overlay::TextPrompt(state)) => modal::render_text_prompt(state, frame, area, &styles),
         Some(Overlay::AttachmentPicker(state)) => {
             modal::render_attachment_picker(state, frame, area, &styles)
+        }
+        Some(Overlay::AttachmentPath(state)) => {
+            let attached = app
+                .compose
+                .as_ref()
+                .map_or(0, |compose| compose.attachments.len());
+            attachment_prompt::render(state, attached, frame, area, &styles);
         }
         Some(Overlay::FolderPalette(state)) => folder_palette::render(state, frame, area, &styles),
         Some(Overlay::LinkPicker(state)) => link_picker::render(state, frame, area, &styles),

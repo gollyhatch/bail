@@ -679,23 +679,73 @@ async fn reply_prefills_compose() {
 }
 
 #[tokio::test]
-async fn compose_attachments_add_and_remove() {
+async fn compose_attachment_tab_cycles_multiple_matches() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("note.txt");
-    std::fs::write(&path, b"attached").unwrap();
+    std::fs::write(dir.path().join("alpha.txt"), b"a").unwrap();
+    std::fs::write(dir.path().join("beta.txt"), b"b").unwrap();
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    ctrl(&mut app, 'o');
+    for c in format!("{}/", dir.path().display()).chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Tab);
+    let first = match app.overlay.as_ref() {
+        Some(bail::state::Overlay::AttachmentPath(state)) => state.input.value.clone(),
+        other => panic!("expected attachment prompt, got {other:?}"),
+    };
+    assert!(first.ends_with("alpha.txt"), "{first}");
+    press(&mut app, KeyCode::Tab);
+    let second = match app.overlay.as_ref() {
+        Some(bail::state::Overlay::AttachmentPath(state)) => state.input.value.clone(),
+        other => panic!("expected attachment prompt, got {other:?}"),
+    };
+    assert!(second.ends_with("beta.txt"), "{second}");
+    press(&mut app, KeyCode::Tab);
+    let first_again = match app.overlay.as_ref() {
+        Some(bail::state::Overlay::AttachmentPath(state)) => state.input.value.clone(),
+        other => panic!("expected attachment prompt, got {other:?}"),
+    };
+    assert_eq!(first_again, first);
+}
+
+#[tokio::test]
+async fn compose_attachments_add_multiple_with_completion() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("note.txt");
+    let second = dir.path().join("second.txt");
+    std::fs::write(&first, b"attached").unwrap();
+    std::fs::write(&second, b"also attached").unwrap();
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
     ctrl(&mut app, 'o');
     assert!(matches!(
         app.overlay.as_ref(),
-        Some(bail::state::Overlay::TextPrompt(_))
+        Some(bail::state::Overlay::AttachmentPath(_))
     ));
-    for c in path.to_string_lossy().chars() {
+    let prefix = format!("{}/note", dir.path().display());
+    for c in prefix.chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Enter);
+    let compose = app.compose.as_ref().expect("compose still open");
+    assert_eq!(compose.attachments, vec![first.clone()]);
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::AttachmentPath(_))
+    ));
+    for c in second.to_string_lossy().chars() {
         press(&mut app, KeyCode::Char(c));
     }
     press(&mut app, KeyCode::Enter);
-    let compose = app.compose.as_ref().expect("compose still open");
-    assert_eq!(compose.attachments, vec![path]);
+    assert_eq!(
+        app.compose.as_ref().unwrap().attachments,
+        vec![first, second]
+    );
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+
     app.compose.as_mut().unwrap().focus = bail::keys::ComposeField::Subject;
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(
@@ -707,7 +757,7 @@ async fn compose_attachments_add_and_remove() {
     assert!(app.compose.as_ref().unwrap().editing);
     press(&mut app, KeyCode::Esc);
     ctrl(&mut app, 'x');
-    assert!(app.compose.as_ref().unwrap().attachments.is_empty());
+    assert_eq!(app.compose.as_ref().unwrap().attachments.len(), 1);
 }
 
 #[tokio::test]

@@ -46,18 +46,6 @@ pub struct ConfirmState {
     pub intent: ConfirmIntent,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TextPromptPurpose {
-    AttachmentPath,
-}
-
-#[derive(Clone, Debug)]
-pub struct TextPromptState {
-    pub purpose: TextPromptPurpose,
-    pub input: TextField,
-    pub error: Option<String>,
-}
-
 #[derive(Clone, Debug)]
 pub struct PasswordPrompt {
     pub account: usize,
@@ -84,7 +72,7 @@ pub enum Overlay {
     Confirm(ConfirmState),
     Password(PasswordPrompt),
     AttachmentPicker(AttachmentPickerState),
-    TextPrompt(TextPromptState),
+    AttachmentPath(crate::ui::attachment_prompt::AttachmentPathState),
 }
 
 fn is_word_char(ch: char) -> bool {

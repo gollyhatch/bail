@@ -4,10 +4,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use crate::state::{
-    AttachmentPickerState, ConfirmState, FilterPrompt, PasswordPrompt, TextPromptPurpose,
-    TextPromptState,
-};
+use crate::state::{AttachmentPickerState, ConfirmState, FilterPrompt, PasswordPrompt};
 use crate::theme::Styles;
 
 /// Center a modal, capping at 90% of the screen in both directions.
@@ -137,29 +134,6 @@ pub fn render_password(
         Paragraph::new(input_line(&masked, masked.len())),
         input_area,
     );
-}
-
-pub fn render_text_prompt(state: &TextPromptState, frame: &mut Frame, area: Rect, styles: &Styles) {
-    let rect = centered_percent(60, 5, area, 80, 80);
-    frame.render_widget(Clear, rect);
-    let title = match state.purpose {
-        TextPromptPurpose::AttachmentPath => "Attach file",
-    };
-    let block = block_for(title, styles);
-    let inner = block.inner(rect);
-    frame.render_widget(block, rect);
-    let [input_area, error_area] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(inner);
-    frame.render_widget(
-        Paragraph::new(input_line(&state.input.value, state.input.cursor)),
-        input_area,
-    );
-    if let Some(error) = &state.error {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(error.clone(), styles.error))),
-            error_area,
-        );
-    }
 }
 
 pub fn render_attachment_picker(
