@@ -483,12 +483,14 @@ impl WizardState {
             identities.push(Identity {
                 name: name.value.trim().to_string(),
                 email: address,
+                signature: None,
             });
         }
         if identities.is_empty() {
             identities.push(Identity {
                 name: self.account_name.value.trim().to_string(),
                 email: email.clone(),
+                signature: None,
             });
         }
         Ok(AccountConfig {

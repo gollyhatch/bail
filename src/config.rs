@@ -196,6 +196,9 @@ impl AccountConfig {
 pub struct Identity {
     pub name: String,
     pub email: String,
+    /// Appended to composed messages from this identity.
+    #[serde(default)]
+    pub signature: Option<String>,
 }
 
 impl fmt::Debug for Identity {
@@ -203,6 +206,7 @@ impl fmt::Debug for Identity {
         f.debug_struct("Identity")
             .field("name", &self.name)
             .field("email", &self.email)
+            .field("signature", &self.signature)
             .finish()
     }
 }
@@ -289,6 +293,7 @@ impl Config {
             vec![Identity {
                 name: account.name.clone(),
                 email: account.email.clone(),
+                signature: None,
             }]
         } else {
             account.identities.clone()

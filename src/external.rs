@@ -110,6 +110,7 @@ mod tests {
         Identity {
             name: "Me".to_string(),
             email: "me@example.com".to_string(),
+            signature: None,
         }
     }
 

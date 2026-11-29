@@ -465,6 +465,7 @@ impl App {
                 .unwrap_or(crate::config::Identity {
                     name: String::new(),
                     email: String::new(),
+                    signature: None,
                 });
         let text = crate::external::format(&identity, compose);
         let path = std::env::temp_dir().join(format!("bail-compose-{}.eml", uuid::Uuid::new_v4()));
@@ -556,6 +557,9 @@ impl App {
 
         let compose = self.compose.as_mut().expect("compose present");
         compose.identity_idx = identity_idx;
+        compose.signature = identities
+            .get(identity_idx)
+            .and_then(|identity| identity.signature.clone());
         compose.to = TextField::new(draft.to);
         compose.cc = TextField::new(draft.cc);
         compose.bcc = TextField::new(draft.bcc);
@@ -2748,12 +2752,18 @@ impl App {
     }
 
     fn finish_compose(&mut self, account: AccountId, identity_idx: usize, draft: ComposeDraft) {
-        self.compose = Some(ui::compose::ComposeState::new(
-            account,
-            identity_idx,
-            draft,
-            Vec::new(),
-        ));
+        let signature = self
+            .accounts
+            .get(account)
+            .and_then(|runtime| {
+                Config::effective_identities(&runtime.cfg)
+                    .get(identity_idx)
+                    .cloned()
+            })
+            .and_then(|identity| identity.signature);
+        let mut compose = ui::compose::ComposeState::new(account, identity_idx, draft, Vec::new());
+        compose.signature = signature;
+        self.compose = Some(compose);
     }
 
     fn build_compose_from_message(&mut self, key: &MessageKey, kind: PendingComposeKind) {
@@ -2913,13 +2923,16 @@ impl App {
             return;
         }
         if !ctrl && key.code == KeyCode::Char('i') {
-            let count = self
+            let identities = self
                 .accounts
                 .get(compose.account)
-                .map(|account| Config::effective_identities(&account.cfg).len())
-                .unwrap_or(1)
-                .max(1);
+                .map(|account| Config::effective_identities(&account.cfg))
+                .unwrap_or_default();
+            let count = identities.len().max(1);
             compose.identity_idx = (compose.identity_idx + 1) % count;
+            compose.signature = identities
+                .get(compose.identity_idx)
+                .and_then(|identity| identity.signature.clone());
         }
     }
 

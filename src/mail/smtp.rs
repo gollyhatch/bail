@@ -198,6 +198,7 @@ mod tests {
             identity: Identity {
                 name: "Me".to_string(),
                 email: "me@example.com".to_string(),
+                signature: None,
             },
             to: vec!["you@example.org".to_string()],
             cc: vec!["cc@example.org".to_string()],

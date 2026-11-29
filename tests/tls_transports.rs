@@ -369,6 +369,7 @@ fn message() -> OutgoingMessage {
         identity: Identity {
             name: "Me".to_string(),
             email: "me@example.com".to_string(),
+            signature: None,
         },
         to: vec!["you@example.org".to_string()],
         cc: Vec::new(),

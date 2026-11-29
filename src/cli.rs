@@ -208,6 +208,7 @@ mod tests {
             identities: vec![Identity {
                 name: identity_name.to_string(),
                 email: identity_email.to_string(),
+                signature: None,
             }],
             default_identity: 0,
             incoming: IncomingConfig {

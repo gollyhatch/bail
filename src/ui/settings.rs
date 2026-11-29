@@ -15,6 +15,8 @@ use crate::theme::Styles;
 pub struct IdentityDraft {
     pub name: TextField,
     pub email: TextField,
+    /// Carried verbatim; the settings dialog has no signature editor.
+    pub signature: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -190,6 +192,7 @@ impl AccountSettingsState {
         self.identities.push(IdentityDraft {
             name: TextField::new(String::new()),
             email: TextField::new(String::new()),
+            signature: None,
         });
         self.identity_sel = self.identities.len() - 1;
         self.focus = FIELDS
@@ -440,6 +443,7 @@ impl AccountSettingsState {
             identities.push(Identity {
                 name: identity.name.value.trim().to_string(),
                 email: identity_email,
+                signature: identity.signature.clone(),
             });
         }
         if identities.is_empty() {
@@ -497,6 +501,7 @@ fn identity_draft(identity: Identity) -> IdentityDraft {
     IdentityDraft {
         name: TextField::new(identity.name),
         email: TextField::new(identity.email),
+        signature: identity.signature,
     }
 }
 

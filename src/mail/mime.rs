@@ -293,6 +293,28 @@ pub fn normalize_message_id(id: &str) -> String {
     }
 }
 
+/// Append a signature block separated from the body by the standard `-- ` line.
+///
+/// A missing or blank signature leaves the body untouched.
+pub fn with_signature(body: &str, signature: Option<&str>) -> String {
+    let Some(signature) = signature
+        .map(str::trim_end)
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return body.to_string();
+    };
+    let trimmed = body.trim_end_matches(['\r', '\n']);
+    let mut out = String::with_capacity(trimmed.len() + signature.len() + 6);
+    out.push_str(trimmed);
+    if !trimmed.is_empty() {
+        out.push_str("\n\n");
+    }
+    out.push_str("-- \n");
+    out.push_str(signature);
+    out.push('\n');
+    out
+}
+
 fn thread_references(envelope: &Envelope) -> Vec<String> {
     let mut refs: Vec<String> = envelope
         .references
@@ -425,6 +447,7 @@ mod tests {
         Identity {
             name: name.to_string(),
             email: email.to_string(),
+            signature: None,
         }
     }
 
@@ -581,5 +604,20 @@ List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\
     fn normalizes_ids() {
         assert_eq!(normalize_message_id("abc@x"), "<abc@x>");
         assert_eq!(normalize_message_id("<abc@x>"), "<abc@x>");
+    }
+
+    #[test]
+    fn signature_separator_follows_the_body() {
+        assert_eq!(
+            with_signature("Body", Some("Regards")),
+            "Body\n\n-- \nRegards\n"
+        );
+        assert_eq!(
+            with_signature("Body\n\n\n", Some("Regards\n")),
+            "Body\n\n-- \nRegards\n"
+        );
+        assert_eq!(with_signature("", Some("Regards")), "-- \nRegards\n");
+        assert_eq!(with_signature("Body", None), "Body");
+        assert_eq!(with_signature("Body", Some(" \n")), "Body");
     }
 }

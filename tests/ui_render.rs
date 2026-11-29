@@ -483,16 +483,32 @@ async fn renders_compose_fields() {
 }
 
 #[tokio::test]
+async fn compose_shows_identity_signature() {
+    let mut app = app();
+    app.accounts[0].cfg.identities = vec![bail::config::Identity {
+        name: "Personal".to_string(),
+        email: "me@example.com".to_string(),
+        signature: Some("Regards, Ann".to_string()),
+    }];
+    press(&mut app, KeyCode::Char('c'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Signature"), "{text}");
+    assert!(text.contains("Regards, Ann"), "{text}");
+}
+
+#[tokio::test]
 async fn compose_i_cycles_sender_identity() {
     let mut app = app();
     app.accounts[0].cfg.identities = vec![
         bail::config::Identity {
             name: "First".to_string(),
             email: "first@example.com".to_string(),
+            signature: None,
         },
         bail::config::Identity {
             name: "Second".to_string(),
             email: "second@example.com".to_string(),
+            signature: None,
         },
     ];
     app.accounts[0].cfg.default_identity = 0;
@@ -1536,10 +1552,12 @@ async fn compose_uses_account_default_identity() {
         bail::config::Identity {
             name: "First".to_string(),
             email: "first@example.com".to_string(),
+            signature: None,
         },
         bail::config::Identity {
             name: "Second".to_string(),
             email: "second@example.com".to_string(),
+            signature: None,
         },
     ];
     app.accounts[0].cfg.default_identity = 1;
