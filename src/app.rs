@@ -2009,38 +2009,6 @@ impl App {
                     }
                 }
             }
-            Overlay::Recipient(mut state) => match keys::text_prompt_action(&key) {
-                Action::Confirm => {
-                    let address = state.input.value.trim().to_string();
-                    if address.is_empty() {
-                        state.error = Some("enter an address".to_string());
-                        self.overlay = Some(Overlay::Recipient(state));
-                    } else if address.parse::<lettre::Address>().is_err() {
-                        state.error = Some("not a valid email address".to_string());
-                        self.overlay = Some(Overlay::Recipient(state));
-                    } else if let Some(compose) = self.compose.as_mut() {
-                        compose.add_recipient(state.kind, address);
-                    }
-                }
-                Action::CancelOverlay => {}
-                action => {
-                    let _ = ui::compose::edit_field(&mut state.input, action);
-                    self.overlay = Some(Overlay::Recipient(state));
-                }
-            },
-            Overlay::Subject(mut state) => match keys::text_prompt_action(&key) {
-                Action::Confirm => {
-                    if let Some(compose) = self.compose.as_mut() {
-                        compose.subject = TextField::new(state.input.value.trim().to_string());
-                        compose.error = None;
-                    }
-                }
-                Action::CancelOverlay => {}
-                action => {
-                    let _ = ui::compose::edit_field(&mut state.input, action);
-                    self.overlay = Some(Overlay::Subject(state));
-                }
-            },
             Overlay::AttachmentPicker(mut state) => match keys::attachment_action(&key) {
                 Action::MoveDown => {
                     if !state.names.is_empty() {
@@ -3380,16 +3348,29 @@ impl App {
 
     fn handle_compose_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if (ctrl && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('c')))
-            || matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
-        {
-            self.abort_compose();
-            return;
-        }
         let Some(compose) = self.compose.as_mut() else {
             return;
         };
         if compose.sending {
+            return;
+        }
+        if compose.edit.is_some() {
+            match key.code {
+                KeyCode::Enter => compose.commit_edit(),
+                KeyCode::Esc => compose.cancel_edit(),
+                _ => {
+                    if let Some(edit) = compose.edit.as_mut() {
+                        let action = keys::text_prompt_action(&key);
+                        ui::compose::edit_field(&mut edit.input, action);
+                    }
+                }
+            }
+            return;
+        }
+        if (ctrl && matches!(key.code, KeyCode::Char('q') | KeyCode::Char('c')))
+            || matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
+        {
+            self.abort_compose();
             return;
         }
         if ctrl && key.code == KeyCode::Char('s') {
@@ -3407,11 +3388,7 @@ impl App {
             return;
         }
         if !ctrl && key.code == KeyCode::Char('s') {
-            let input = TextField::new(compose.subject.value.clone());
-            self.overlay = Some(Overlay::Subject(crate::state::SubjectPrompt {
-                input,
-                error: None,
-            }));
+            compose.begin_subject_edit();
             return;
         }
         if !ctrl && let KeyCode::Char(kind @ ('t' | 'c' | 'b')) = key.code {
@@ -3420,11 +3397,7 @@ impl App {
                 'c' => RecipientKind::Cc,
                 _ => RecipientKind::Bcc,
             };
-            self.overlay = Some(Overlay::Recipient(crate::state::RecipientPrompt {
-                kind,
-                input: TextField::new(String::new()),
-                error: None,
-            }));
+            compose.begin_recipient_edit(kind);
             return;
         }
         if !ctrl && key.code == KeyCode::Char('x') {

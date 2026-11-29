@@ -629,43 +629,60 @@ async fn opens_reader_with_headers_and_attachments() {
 
 #[tokio::test]
 async fn compose_edit_subject_with_s() {
-    use bail::state::Overlay;
+    use bail::ui::compose::EditTarget;
 
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
     press(&mut app, KeyCode::Char('s'));
-    assert!(
-        matches!(app.overlay.as_ref(), Some(Overlay::Subject(_))),
-        "s opens the subject prompt"
-    );
-    let text = render(&mut app, 120, 40);
-    assert!(text.contains("Subject:"), "{text}");
+    match app
+        .compose
+        .as_ref()
+        .and_then(|compose| compose.edit.as_ref())
+    {
+        Some(edit) => assert_eq!(edit.target, EditTarget::Subject),
+        None => panic!("s opens the inline subject editor"),
+    }
+    assert!(app.overlay.is_none(), "no bottom prompt overlay");
     for c in "Hello there".chars() {
         press(&mut app, KeyCode::Char(c));
     }
-    press(&mut app, KeyCode::Enter);
-    assert!(app.overlay.is_none(), "Enter applies and closes the prompt");
-    assert_eq!(app.compose.as_ref().unwrap().subject.value, "Hello there");
     let text = render(&mut app, 120, 40);
-    let row = text
+    let subject_row = text
         .lines()
         .find(|line| line.contains("Subject"))
         .expect("subject row");
-    assert!(row.contains("Hello there"), "{text}");
+    assert!(
+        subject_row.contains("Hello there"),
+        "typed in place: {text}"
+    );
+    assert!(
+        !text.lines().last().unwrap_or("").contains("Hello there"),
+        "not at the bottom of the screen: {text}"
+    );
+    assert!(text.contains("Enter apply"), "{text}");
+
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        app.compose.as_ref().unwrap().edit.is_none(),
+        "Enter applies and closes the editor"
+    );
+    assert_eq!(app.compose.as_ref().unwrap().subject.value, "Hello there");
 
     press(&mut app, KeyCode::Char('s'));
-    match app.overlay.as_ref() {
-        Some(Overlay::Subject(state)) => {
-            assert_eq!(state.input.value, "Hello there", "prompt is prefilled")
-        }
-        other => panic!("expected the subject prompt, got {other:?}"),
+    match app
+        .compose
+        .as_ref()
+        .and_then(|compose| compose.edit.as_ref())
+    {
+        Some(edit) => assert_eq!(edit.input.value, "Hello there", "editor is prefilled"),
+        None => panic!("subject editor reopened"),
     }
     ctrl(&mut app, 'u');
     for c in "discarded".chars() {
         press(&mut app, KeyCode::Char(c));
     }
     press(&mut app, KeyCode::Esc);
-    assert!(app.overlay.is_none());
+    assert!(app.compose.as_ref().unwrap().edit.is_none());
     assert_eq!(
         app.compose.as_ref().unwrap().subject.value,
         "Hello there",
@@ -675,30 +692,39 @@ async fn compose_edit_subject_with_s() {
 
 #[tokio::test]
 async fn compose_recipient_editor_adds_to_cc_and_bcc() {
-    use bail::state::Overlay;
+    use bail::ui::compose::{EditTarget, RecipientKind};
 
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    for (key, title, label, address) in [
-        ('t', "To", "to", "to@example.org"),
-        ('c', "Cc", "cc", "cc@example.org"),
-        ('b', "Bcc", "bcc", "bcc@example.org"),
+    for (key, kind, label, address) in [
+        ('t', RecipientKind::To, "to", "to@example.org"),
+        ('c', RecipientKind::Cc, "cc", "cc@example.org"),
+        ('b', RecipientKind::Bcc, "bcc", "bcc@example.org"),
     ] {
         press(&mut app, KeyCode::Char(key));
-        match app.overlay.as_ref() {
-            Some(Overlay::Recipient(state)) => {
-                assert_eq!(state.kind.label(), label, "prompt kind");
-                assert_eq!(state.kind.title(), title, "prompt title");
-            }
-            other => panic!("expected the recipient prompt, got {other:?}"),
+        match app
+            .compose
+            .as_ref()
+            .and_then(|compose| compose.edit.as_ref())
+        {
+            Some(edit) => assert_eq!(edit.target, EditTarget::Recipient(kind)),
+            None => panic!("{key} opens the inline recipient editor"),
         }
-        let text = render(&mut app, 120, 40);
-        assert!(text.contains(&format!("{title} recipient:")), "{text}");
+        assert!(app.overlay.is_none(), "no bottom prompt overlay");
         for c in address.chars() {
             press(&mut app, KeyCode::Char(c));
         }
+        let text = render(&mut app, 120, 40);
+        let row = text
+            .lines()
+            .find(|line| line.contains(address))
+            .unwrap_or_else(|| panic!("typed address not shown in the dialog: {text}"));
+        assert!(row.contains(label), "row tags its list: {row:?}");
         press(&mut app, KeyCode::Enter);
-        assert!(app.overlay.is_none(), "Enter adds and closes the prompt");
+        assert!(
+            app.compose.as_ref().unwrap().edit.is_none(),
+            "Enter adds and closes the editor"
+        );
     }
     let compose = app.compose.as_ref().expect("compose open");
     assert_eq!(compose.to.value, "to@example.org");
@@ -728,9 +754,39 @@ async fn compose_recipient_editor_adds_to_cc_and_bcc() {
 }
 
 #[tokio::test]
-async fn compose_recipient_prompt_rejects_invalid_addresses() {
-    use bail::state::Overlay;
+async fn compose_recipient_editor_draws_inside_its_group() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('t'));
+    for c in "first@example.org".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('c'));
+    for c in "second@example.org".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    let text = render(&mut app, 120, 40);
+    let to_row = text
+        .lines()
+        .position(|line| line.contains("first@example.org"))
+        .expect("existing To row");
+    let edit_row = text
+        .lines()
+        .position(|line| line.contains("second@example.org"))
+        .expect("Cc editor row");
+    let hint_row = text
+        .lines()
+        .position(|line| line.contains("t add to"))
+        .expect("recipient hint");
+    assert!(
+        to_row < edit_row && edit_row < hint_row,
+        "the Cc editor sits inside the recipient list, not at the bottom: {text}"
+    );
+}
 
+#[tokio::test]
+async fn compose_recipient_prompt_rejects_invalid_addresses() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
     press(&mut app, KeyCode::Char('t'));
@@ -738,17 +794,19 @@ async fn compose_recipient_prompt_rejects_invalid_addresses() {
         press(&mut app, KeyCode::Char(c));
     }
     press(&mut app, KeyCode::Enter);
-    match app.overlay.as_ref() {
-        Some(Overlay::Recipient(state)) => {
-            assert!(state.error.is_some(), "the prompt stays open with an error");
-        }
-        other => panic!("expected the recipient prompt, got {other:?}"),
+    match app
+        .compose
+        .as_ref()
+        .and_then(|compose| compose.edit.as_ref())
+    {
+        Some(edit) => assert!(edit.error.is_some(), "the editor stays open with an error"),
+        None => panic!("invalid address closed the editor"),
     }
     let text = render(&mut app, 120, 40);
     assert!(text.contains("not a valid email address"), "{text}");
     assert_eq!(app.compose.as_ref().unwrap().to.value, "");
     press(&mut app, KeyCode::Esc);
-    assert!(app.overlay.is_none());
+    assert!(app.compose.as_ref().unwrap().edit.is_none());
     assert_eq!(app.compose.as_ref().unwrap().to.value, "");
 }
 

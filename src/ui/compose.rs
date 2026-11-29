@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
@@ -44,6 +44,20 @@ pub enum ComposeItem {
     Attachment(usize),
 }
 
+/// Field being edited in place inside the compose dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditTarget {
+    Subject,
+    Recipient(RecipientKind),
+}
+
+#[derive(Clone, Debug)]
+pub struct ComposeEdit {
+    pub target: EditTarget,
+    pub input: TextField,
+    pub error: Option<String>,
+}
+
 pub struct ComposeState {
     pub account: usize,
     pub identity_idx: usize,
@@ -57,6 +71,8 @@ pub struct ComposeState {
     pub attachments: Vec<PathBuf>,
     /// Cursor over recipients (To, Cc, Bcc) followed by attachments.
     pub selection: usize,
+    /// Inline editor for the subject or a new recipient.
+    pub edit: Option<ComposeEdit>,
     pub in_reply_to: Vec<String>,
     pub references: Vec<String>,
     pub sending: bool,
@@ -99,6 +115,7 @@ impl ComposeState {
             body: body.clone(),
             attachments,
             selection: 0,
+            edit: None,
             in_reply_to: draft.in_reply_to.into_iter().collect(),
             references: draft.references,
             sending: false,
@@ -231,6 +248,76 @@ impl ComposeState {
         self.clamp_selection();
     }
 
+    /// Start editing the subject inside the dialog.
+    pub fn begin_subject_edit(&mut self) {
+        self.edit = Some(ComposeEdit {
+            target: EditTarget::Subject,
+            input: TextField::new(self.subject.value.clone()),
+            error: None,
+        });
+    }
+
+    /// Start typing a new recipient of `kind` in the recipient list.
+    pub fn begin_recipient_edit(&mut self, kind: RecipientKind) {
+        self.edit = Some(ComposeEdit {
+            target: EditTarget::Recipient(kind),
+            input: TextField::new(String::new()),
+            error: None,
+        });
+    }
+
+    /// Finish the inline edit. Invalid addresses keep the editor open.
+    pub fn commit_edit(&mut self) {
+        let Some(edit) = self.edit.take() else {
+            return;
+        };
+        match edit.target {
+            EditTarget::Subject => {
+                self.subject = TextField::new(edit.input.value.trim().to_string());
+                self.error = None;
+            }
+            EditTarget::Recipient(kind) => {
+                let address = edit.input.value.trim().to_string();
+                if address.is_empty() {
+                    self.edit = Some(ComposeEdit {
+                        error: Some("enter an address".to_string()),
+                        ..edit
+                    });
+                } else if address.parse::<lettre::Address>().is_err() {
+                    self.edit = Some(ComposeEdit {
+                        error: Some("not a valid email address".to_string()),
+                        ..edit
+                    });
+                } else {
+                    self.add_recipient(kind, address);
+                }
+            }
+        }
+    }
+
+    pub fn cancel_edit(&mut self) {
+        self.edit = None;
+    }
+
+    /// Rows to draw for a recipient edit: the group the address will join.
+    pub fn recipient_edit_position(&self) -> Option<usize> {
+        let edit = self.edit.as_ref()?;
+        let EditTarget::Recipient(kind) = edit.target else {
+            return None;
+        };
+        let rank = |kind: RecipientKind| match kind {
+            RecipientKind::To => 0,
+            RecipientKind::Cc => 1,
+            RecipientKind::Bcc => 2,
+        };
+        Some(
+            self.recipient_rows()
+                .iter()
+                .filter(|(row_kind, _)| rank(*row_kind) <= rank(kind))
+                .count(),
+        )
+    }
+
     pub fn draft_message(&self, identity: Identity) -> OutgoingMessage {
         OutgoingMessage {
             identity,
@@ -311,6 +398,10 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
 
     let [body_area, footer_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(inner);
+    let subject_edit = compose
+        .edit
+        .as_ref()
+        .filter(|edit| edit.target == EditTarget::Subject);
     let subject = compose.subject.value.trim();
     let (subject, subject_style) = if subject.is_empty() {
         ("(no subject)".to_string(), styles.muted)
@@ -326,27 +417,55 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             styles.text.add_modifier(Modifier::BOLD),
             &styles,
         ),
-        header_row("Subject", &subject, subject_style, &styles),
-        Line::default(),
-        Line::from(Span::styled(
-            "Recipients",
-            styles.accent.add_modifier(Modifier::BOLD),
-        )),
     ];
+    match subject_edit {
+        Some(edit) => {
+            let mut spans = vec![Span::styled(format!("{:<9}", "Subject"), styles.muted)];
+            spans.extend(field_spans(&edit.input, styles.active_selected));
+            if let Some(error) = &edit.error {
+                spans.push(Span::styled(format!("   {error}"), styles.error));
+            }
+            lines.push(Line::from(spans));
+        }
+        None => lines.push(header_row("Subject", &subject, subject_style, &styles)),
+    }
+    lines.push(Line::default());
+    lines.push(Line::from(Span::styled(
+        "Recipients",
+        styles.accent.add_modifier(Modifier::BOLD),
+    )));
+    let recipient_edit = compose
+        .edit
+        .as_ref()
+        .filter(|edit| matches!(edit.target, EditTarget::Recipient(_)));
+    let edit_at = compose.recipient_edit_position();
     if recipient_rows.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "  (none)   t add to · c add cc · b add bcc",
-            styles.muted,
-        )));
+        match (edit_at, recipient_edit) {
+            (Some(_), Some(edit)) => recipient_edit_row(&mut lines, edit, &styles),
+            _ => lines.push(Line::from(Span::styled(
+                "  (none)   t add to · c add cc · b add bcc",
+                styles.muted,
+            ))),
+        }
     } else {
         for (index, (kind, address)) in recipient_rows.iter().enumerate() {
+            if edit_at == Some(index)
+                && let Some(edit) = recipient_edit
+            {
+                recipient_edit_row(&mut lines, edit, &styles);
+            }
             item_row(
                 &mut lines,
-                index == compose.selection,
+                compose.edit.is_none() && index == compose.selection,
                 address.clone(),
                 kind.label(),
                 &styles,
             );
+        }
+        if edit_at == Some(recipient_rows.len())
+            && let Some(edit) = recipient_edit
+        {
+            recipient_edit_row(&mut lines, edit, &styles);
         }
         lines.push(Line::from(Span::styled(
             "    t add to · c add cc · b add bcc",
@@ -362,7 +481,8 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         lines.push(Line::from(Span::styled("  (none)   a add", styles.muted)));
     } else {
         for (index, path) in compose.attachments.iter().enumerate() {
-            let selected = compose.selection == recipient_rows.len() + index;
+            let selected =
+                compose.edit.is_none() && compose.selection == recipient_rows.len() + index;
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().to_string())
@@ -405,8 +525,13 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             .alignment(Alignment::Left),
         body_area,
     );
-    frame.render_widget(
-        Paragraph::new(vec![
+    let footer_lines = if compose.edit.is_some() {
+        vec![
+            super::hints::line("Enter apply · Esc cancel", &styles),
+            Line::default(),
+        ]
+    } else {
+        vec![
             super::hints::line(
                 "i identity · s subject · t add to · c add cc · b add bcc · a attach",
                 &styles,
@@ -415,10 +540,48 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
                 "j/k pick · x remove · e edit · Ctrl+S send · Esc leave",
                 &styles,
             ),
-        ])
-        .style(styles.base),
-        footer_area,
-    );
+        ]
+    };
+    frame.render_widget(Paragraph::new(footer_lines).style(styles.base), footer_area);
+}
+
+/// Text field contents with a reversed block under the cursor.
+fn field_spans(field: &TextField, style: Style) -> Vec<Span<'static>> {
+    let cursor = field.cursor.min(field.value.len());
+    let (before, after) = field.value.split_at(cursor);
+    let mut spans = vec![Span::styled(before.to_string(), style)];
+    let mut chars = after.chars();
+    if let Some(ch) = chars.next() {
+        spans.push(Span::styled(
+            ch.to_string(),
+            Style::default().add_modifier(Modifier::REVERSED),
+        ));
+        spans.push(Span::styled(chars.collect::<String>(), style));
+    } else {
+        spans.push(Span::styled(
+            " ",
+            Style::default().add_modifier(Modifier::REVERSED),
+        ));
+    }
+    spans
+}
+
+/// Editable row for a new recipient, drawn inside its group.
+fn recipient_edit_row(
+    lines: &mut Vec<Line<'static>>,
+    edit: &ComposeEdit,
+    styles: &crate::theme::Styles,
+) {
+    let EditTarget::Recipient(kind) = edit.target else {
+        return;
+    };
+    let mut spans = vec![Span::styled("  > ", styles.active_selected)];
+    spans.extend(field_spans(&edit.input, styles.active_selected));
+    spans.push(Span::styled(format!("  {}", kind.label()), styles.muted));
+    if let Some(error) = &edit.error {
+        spans.push(Span::styled(format!("  {error}"), styles.error));
+    }
+    lines.push(Line::from(spans));
 }
 
 /// One selectable row of the recipient or attachment list.
