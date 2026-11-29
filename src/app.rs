@@ -2975,10 +2975,11 @@ impl App {
     fn open_external_link(&mut self, url: String) {
         self.overlay = None;
         let lower = url.to_ascii_lowercase();
-        if !(lower.starts_with("http://")
-            || lower.starts_with("https://")
-            || lower.starts_with("mailto:"))
-        {
+        if lower.starts_with("mailto:") {
+            self.open_mailto(&url);
+            return;
+        }
+        if !(lower.starts_with("http://") || lower.starts_with("https://")) {
             self.toast(
                 ToastKind::Warning,
                 format!("unsupported link scheme: {url}"),
@@ -3033,6 +3034,27 @@ impl App {
                 });
             }
         });
+    }
+
+    fn open_mailto(&mut self, url: &str) {
+        let draft = parse_mailto(url);
+        if self.accounts.is_empty() {
+            self.open_wizard();
+            return;
+        }
+        let account = self
+            .reader
+            .as_ref()
+            .map(|reader| reader.key.account)
+            .or_else(|| self.selected_key().map(|key| key.account))
+            .unwrap_or(0)
+            .min(self.accounts.len().saturating_sub(1));
+        let identity = self
+            .accounts
+            .get(account)
+            .map(|runtime| runtime.cfg.default_identity_index())
+            .unwrap_or(0);
+        self.finish_compose(account, identity, draft);
     }
 
     fn open_attachments(&mut self) {
@@ -3160,6 +3182,57 @@ fn unique_path(dir: &std::path::Path, name: &str) -> PathBuf {
     dir.join(name)
 }
 
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                out.push((high * 16 + low) as u8);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn push_mailto_addresses(target: &mut Vec<String>, value: &str) {
+    for address in value.split(',') {
+        let address = percent_decode(address.trim());
+        if !address.is_empty() {
+            target.push(address);
+        }
+    }
+}
+
+fn parse_mailto(url: &str) -> ComposeDraft {
+    let mut draft = ComposeDraft::default();
+    let Some(rest) = url.get("mailto:".len()..) else {
+        return draft;
+    };
+    let (addresses, query) = rest.split_once('?').unwrap_or((rest, ""));
+    push_mailto_addresses(&mut draft.to, addresses);
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = key.to_ascii_lowercase();
+        let value = percent_decode(value);
+        match key.as_str() {
+            "to" => push_mailto_addresses(&mut draft.to, &value),
+            "cc" => push_mailto_addresses(&mut draft.cc, &value),
+            "subject" => draft.subject = value,
+            "body" => draft.body = value,
+            _ => {}
+        }
+    }
+    draft
+}
+
 /// Sort unified rows newest first; undated messages go last.
 pub fn sort_unified(items: &mut [EnvelopeRef]) {
     items.sort_by(|a, b| {
@@ -3225,6 +3298,20 @@ mod tests {
         let uids: Vec<u32> = items.iter().map(|item| item.key.uid).collect();
         assert_eq!(uids, [2, 3, 1, 9]);
         assert_eq!(items[3].account_name, "B");
+    }
+
+    #[test]
+    fn mailto_drafts_addresses_and_headers() {
+        let draft = parse_mailto(
+            "mailto:one@example.com,two@example.com?cc=cc%40example.com&subject=Hello%20there&body=Line%20one%0ALine%20two",
+        );
+        assert_eq!(
+            draft.to,
+            vec!["one@example.com".to_string(), "two@example.com".to_string()]
+        );
+        assert_eq!(draft.cc, vec!["cc@example.com".to_string()]);
+        assert_eq!(draft.subject, "Hello there");
+        assert_eq!(draft.body, "Line one\nLine two");
     }
 
     #[test]

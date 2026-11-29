@@ -1026,6 +1026,35 @@ async fn reader_link_picker_fuzzy_filters_and_closes() {
 }
 
 #[tokio::test]
+async fn mailto_link_opens_compose_with_prefilled_fields() {
+    let mut app = app();
+    app.config.browser = Some("/bin/true".to_string());
+    let key = bail::mail::MessageKey {
+        account: 0,
+        folder: "INBOX".to_string(),
+        uid: 2,
+    };
+    let mut message = parsed(2, "Second seeded subject");
+    message.html = Some(
+        r#"<p><a href="mailto:alice@example.com?subject=Hello%20There&amp;body=Body%20text">write to Alice</a></p>"#
+            .to_string(),
+    );
+    app.bodies.insert(key, message);
+    press(&mut app, KeyCode::Enter);
+    render(&mut app, 120, 40);
+    press(&mut app, KeyCode::Char('L'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("write to Alice"), "{text}");
+    press(&mut app, KeyCode::Enter);
+
+    assert!(matches!(app.view, View::Compose));
+    let compose = app.compose.as_ref().expect("compose opened");
+    assert_eq!(compose.to.value, "alice@example.com");
+    assert_eq!(compose.subject.value, "Hello There");
+    assert_eq!(compose.body_text(), "Body text");
+}
+
+#[tokio::test]
 async fn reader_link_picker_extracts_plain_text_urls() {
     let mut app = app();
     let key = bail::mail::MessageKey {
