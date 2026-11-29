@@ -170,6 +170,18 @@ fn parsed(uid: u32, subject: &str) -> ParsedMessage {
     }
 }
 
+fn png_attachment() -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(4, 4, image::Rgba([220, 30, 30, 255]));
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    bytes
+}
+
 fn app() -> App {
     let cfg = account_config();
     let account = AccountRuntime {
@@ -1052,6 +1064,40 @@ async fn mailto_link_opens_compose_with_prefilled_fields() {
     assert_eq!(compose.to.value, "alice@example.com");
     assert_eq!(compose.subject.value, "Hello There");
     assert_eq!(compose.body_text(), "Body text");
+}
+
+#[tokio::test]
+async fn reader_images_toggle_includes_image_attachments() {
+    let mut app = app();
+    let key = bail::mail::MessageKey {
+        account: 0,
+        folder: "INBOX".to_string(),
+        uid: 2,
+    };
+    let mut message = parsed(2, "Second seeded subject");
+    message.attachments.push(Attachment {
+        name: "photo.png".to_string(),
+        mime: "image/png".to_string(),
+        data: png_attachment(),
+    });
+    app.bodies.insert(key, message);
+    press(&mut app, KeyCode::Enter);
+    render(&mut app, 120, 40);
+    assert!(!app.images_enabled, "images are off by default");
+    assert!(app.reader.as_ref().unwrap().images.is_empty());
+
+    press(&mut app, KeyCode::Char('i'));
+    render(&mut app, 120, 40);
+    assert!(app.images_enabled);
+    assert!(
+        !app.reader.as_ref().unwrap().images.is_empty(),
+        "image attachment becomes a renderable image"
+    );
+
+    press(&mut app, KeyCode::Char('i'));
+    render(&mut app, 120, 40);
+    assert!(!app.images_enabled);
+    assert!(app.reader.as_ref().unwrap().images.is_empty());
 }
 
 #[tokio::test]

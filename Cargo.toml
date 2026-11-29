@@ -17,6 +17,7 @@ futures-util = "0.3"
 fuzzy-matcher = "0.3"
 hickory-resolver = "0.26"
 html2text = "0.17"
+image = { version = "0.25", default-features = false }
 lettre = { version = "0.11", default-features = false, features = [
   "builder", "smtp-transport", "tokio1", "tokio1-native-tls", "hostname"
 ] }
@@ -25,6 +26,7 @@ mime_guess = "2"
 native-tls = "0.2"
 opaline = "0.4"
 ratatui = "0.30"
+ratatui-image = { version = "11", default-features = false, features = ["crossterm", "image-defaults"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }

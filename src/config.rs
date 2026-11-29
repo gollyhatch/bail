@@ -72,6 +72,9 @@ pub struct Config {
     /// Optional browser command. The URL is appended as its final argument.
     #[serde(default)]
     pub browser: Option<String>,
+    /// Show image attachments in the reader by default.
+    #[serde(default)]
+    pub images: bool,
     #[serde(default)]
     pub accounts: Vec<AccountConfig>,
 }
@@ -100,6 +103,7 @@ impl Default for Config {
             list_margin_horizontal: default_list_margin_horizontal(),
             list_margin_vertical: default_list_margin_vertical(),
             browser: None,
+            images: false,
             accounts: Vec::new(),
         }
     }
@@ -113,6 +117,7 @@ impl fmt::Debug for Config {
             .field("list_margin_horizontal", &self.list_margin_horizontal)
             .field("list_margin_vertical", &self.list_margin_vertical)
             .field("browser", &self.browser)
+            .field("images", &self.images)
             .field("accounts", &self.accounts)
             .finish()
     }
@@ -475,6 +480,7 @@ mod tests {
 theme = "catppuccin-mocha"
 page_size = 100
 browser = "firefox --new-tab"
+images = true
 
 [[accounts]]
 name = "Personal"
@@ -530,6 +536,7 @@ username = "old"
         assert_eq!(cfg.list_margin_horizontal, 2);
         assert_eq!(cfg.list_margin_vertical, 1);
         assert_eq!(cfg.browser.as_deref(), Some("firefox --new-tab"));
+        assert!(cfg.images);
         assert_eq!(cfg.accounts.len(), 2);
         let a = &cfg.accounts[0];
         assert_eq!(a.incoming.protocol, IncomingProtocol::Imap);
@@ -563,6 +570,7 @@ username = "old"
         assert_eq!(cfg.list_margin_horizontal, 2);
         assert_eq!(cfg.list_margin_vertical, 1);
         assert!(cfg.browser.is_none());
+        assert!(!cfg.images);
     }
 
     #[test]

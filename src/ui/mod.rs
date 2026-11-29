@@ -229,7 +229,7 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
             "j/k · Space select · Enter read · c compose · D/e/s/u/M act · / filter · Ctrl+K folders · ? help"
         }
         View::Reader(_) => {
-            "j/k scroll · Space/b page · a attach · L links · r/R/f reply · D/e/s/u/M act · c compose · q/h back · ? help"
+            "j/k scroll · Space/b page · i images · a attach · L links · r/R/f reply · D/e/s/u/M act · c compose · q/h back · ? help"
         }
         View::Compose => match app.compose.as_ref() {
             Some(compose) if compose.editing => match compose.focus {

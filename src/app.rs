@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,6 +9,7 @@ use fuzzy_matcher::skim::SkimMatcherV2;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
+use ratatui_image::picker::Picker;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::accounts::{self};
@@ -131,6 +133,8 @@ pub struct ReaderState {
     pub wrapped: Vec<ratatui::text::Line<'static>>,
     pub links: Vec<crate::ui::link_picker::LinkEntry>,
     pub html_rendered: bool,
+    pub images: Vec<crate::ui::reader::ReaderImage>,
+    pub image_target: Option<(u16, u16)>,
 }
 
 pub struct Toast {
@@ -143,6 +147,8 @@ pub struct App {
     pub config: Config,
     pub config_path: PathBuf,
     pub theme: AppTheme,
+    pub image_picker: Picker,
+    pub images_enabled: bool,
     pub accounts: Vec<AccountRuntime>,
     pub view: View,
     pub list: ListState,
@@ -207,10 +213,18 @@ impl App {
         let (events_tx, events_rx) = unbounded_channel();
         let known_theme = opaline::load_by_name(&config.theme).is_some();
         let theme = AppTheme::load(&config.theme);
+        let image_picker = if config.images && std::io::stdout().is_terminal() {
+            Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks())
+        } else {
+            Picker::halfblocks()
+        };
+        let images_enabled = config.images;
         let mut app = Self {
             config,
             config_path,
             theme,
+            image_picker,
+            images_enabled,
             accounts: Vec::new(),
             view: View::List,
             list: ListState::default(),
@@ -674,6 +688,7 @@ impl App {
             Action::MoveTo => self.move_current(),
             Action::Attachments => self.open_attachments(),
             Action::OpenLinks => self.open_link_picker(),
+            Action::ToggleImages => self.toggle_images(),
             _ => {}
         }
     }
@@ -2957,6 +2972,31 @@ impl App {
         }
         compose.attachments.push(path);
         Ok(())
+    }
+
+    pub(crate) fn prepare_reader_images(&mut self, width: u16) {
+        let App {
+            reader,
+            image_picker,
+            ..
+        } = self;
+        if let (Some(reader), picker) = (reader.as_mut(), image_picker) {
+            reader.prepare_images(picker, width);
+        }
+    }
+
+    fn toggle_images(&mut self) {
+        self.images_enabled = !self.images_enabled;
+        if self.images_enabled {
+            let width = self.size.width.saturating_sub(6);
+            self.prepare_reader_images(width);
+            self.toast(ToastKind::Info, "images on");
+        } else {
+            if let Some(reader) = self.reader.as_mut() {
+                reader.clear_images();
+            }
+            self.toast(ToastKind::Info, "images off");
+        }
     }
 
     fn open_link_picker(&mut self) {

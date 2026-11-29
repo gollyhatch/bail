@@ -74,6 +74,7 @@ const SECTIONS: &[Section] = &[
             ("gg", "top"),
             ("G", "bottom"),
             ("a", "save attachment"),
+            ("i", "toggle images"),
             ("L", "open link list"),
             ("q", "back to list"),
             ("h", "back to list"),
@@ -166,7 +167,10 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "NOTES",
-        entries: &[("POP3", "read state is session-only")],
+        entries: &[
+            ("POP3", "read state is session-only"),
+            ("images", "config option shows images at startup"),
+        ],
     },
 ];
 

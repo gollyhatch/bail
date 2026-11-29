@@ -1,6 +1,6 @@
 use html2text::render::RichAnnotation;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Constraint, Layout, Rect, Size};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
@@ -9,6 +9,16 @@ use crate::app::{App, ReaderState};
 use crate::mail::ParsedMessage;
 use crate::theme::Styles;
 use crate::ui::link_picker::LinkEntry;
+use ratatui_image::Resize;
+use ratatui_image::picker::Picker;
+use ratatui_image::protocol::Protocol;
+
+const IMAGE_HEIGHT: u16 = 8;
+const MAX_IMAGES: usize = 3;
+
+pub struct ReaderImage {
+    pub protocol: Protocol,
+}
 
 impl ReaderState {
     pub fn new(key: crate::mail::MessageKey) -> Self {
@@ -21,6 +31,8 @@ impl ReaderState {
             wrapped: Vec::new(),
             links: Vec::new(),
             html_rendered: false,
+            images: Vec::new(),
+            image_target: None,
         }
     }
 
@@ -28,6 +40,70 @@ impl ReaderState {
         self.message = Some(message);
         self.loading = false;
         self.wrap_width = 0;
+        self.clear_images();
+    }
+
+    pub fn clear_images(&mut self) {
+        self.images.clear();
+        self.image_target = None;
+    }
+
+    pub fn prepare_images(&mut self, picker: &Picker, width: u16) {
+        let count = self
+            .message
+            .as_ref()
+            .map(|message| {
+                message
+                    .attachments
+                    .iter()
+                    .filter(|attachment| {
+                        attachment.mime.starts_with("image/") && !attachment.data.is_empty()
+                    })
+                    .count()
+                    .min(MAX_IMAGES)
+            })
+            .unwrap_or(0);
+        let target = (width, count as u16);
+        if self.image_target == Some(target) {
+            return;
+        }
+        self.image_target = Some(target);
+        self.images.clear();
+        if width == 0 || count == 0 {
+            return;
+        }
+        let Some(message) = self.message.as_ref() else {
+            return;
+        };
+        let slot_width = (width / count as u16).max(1);
+        for attachment in message
+            .attachments
+            .iter()
+            .filter(|attachment| {
+                attachment.mime.starts_with("image/") && !attachment.data.is_empty()
+            })
+            .take(MAX_IMAGES)
+        {
+            let Ok(image) = image::load_from_memory(&attachment.data) else {
+                continue;
+            };
+            let Ok(protocol) = picker.new_protocol(
+                image,
+                Size::new(slot_width, IMAGE_HEIGHT),
+                Resize::Scale(Some(ratatui_image::FilterType::Triangle)),
+            ) else {
+                continue;
+            };
+            self.images.push(ReaderImage { protocol });
+        }
+    }
+
+    pub fn image_gallery_height(&self, body_height: u16) -> u16 {
+        if self.images.is_empty() {
+            return 0;
+        }
+        let height = IMAGE_HEIGHT.min(body_height.saturating_sub(3));
+        if height >= 3 { height } else { 0 }
     }
 
     pub fn rewrap(&mut self, width: u16, styles: &Styles) {
@@ -216,6 +292,10 @@ fn rich_html_lines(
 
 pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     let styles = app.theme.styles;
+    if app.images_enabled {
+        let width = area.width.saturating_sub(6);
+        app.prepare_reader_images(width);
+    }
     let Some(reader) = app.reader.as_mut() else {
         return;
     };
@@ -275,6 +355,27 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     let header_height = (headers.len() as u16 + note + 1).min(content.height.saturating_sub(1));
     let [header_area, body_area] =
         Layout::vertical([Constraint::Length(header_height), Constraint::Min(1)]).areas(content);
+    let gallery_height = if app.images_enabled {
+        reader.image_gallery_height(body_area.height)
+    } else {
+        0
+    };
+    let (text_area, gallery_area) = if gallery_height > 0 {
+        let [text, gallery] =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(gallery_height)])
+                .areas(body_area);
+        (text, gallery)
+    } else {
+        (
+            body_area,
+            Rect {
+                x: body_area.x,
+                y: body_area.bottom(),
+                width: body_area.width,
+                height: 0,
+            },
+        )
+    };
 
     let mut header_lines: Vec<Line<'static>> = Vec::new();
     for (name, value) in &headers {
@@ -304,13 +405,38 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         .collect();
     frame.render_widget(Paragraph::new(visible_headers), header_area);
 
-    let max_scroll = reader.max_scroll(body_area.height);
+    let max_scroll = reader.max_scroll(text_area.height);
     if reader.scroll > max_scroll {
         reader.scroll = max_scroll;
     }
     let scroll = reader.scroll;
     frame.render_widget(
         Paragraph::new(reader.wrapped.clone()).scroll((scroll, 0)),
-        body_area,
+        text_area,
     );
+
+    if gallery_height > 0 && !reader.images.is_empty() {
+        let count = reader.images.len() as u16;
+        let slot_width = gallery_area.width / count.max(1);
+        let mut x = gallery_area.x;
+        for (index, image) in reader.images.iter().enumerate() {
+            let width = if index + 1 == count as usize {
+                gallery_area.right().saturating_sub(x)
+            } else {
+                slot_width
+            };
+            let size = image.protocol.size();
+            let image_area = Rect {
+                x: x + width.saturating_sub(size.width) / 2,
+                y: gallery_area.y,
+                width: size.width.min(width),
+                height: size.height.min(gallery_area.height),
+            };
+            frame.render_widget(
+                ratatui_image::Image::new(&image.protocol).allow_clipping(true),
+                image_area,
+            );
+            x = x.saturating_add(slot_width);
+        }
+    }
 }
