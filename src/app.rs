@@ -2741,6 +2741,21 @@ impl App {
         self.finish_compose(key.account, identity_idx, draft);
     }
 
+    fn abort_compose(&mut self) {
+        let Some(compose) = self.compose.as_ref() else {
+            return;
+        };
+        if compose.sending {
+            return;
+        }
+        if compose.body_has_changes() {
+            self.open_confirm(ConfirmIntent::DiscardCompose);
+        } else {
+            self.compose = None;
+            self.view = View::List;
+        }
+    }
+
     fn compose_new(&mut self) {
         if self.accounts.is_empty() {
             self.open_wizard();
@@ -2760,16 +2775,38 @@ impl App {
     }
 
     fn handle_compose_key(&mut self, key: KeyEvent) {
-        if key.code == KeyCode::Char('q') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            let sending = self
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        if ctrl && key.code == KeyCode::Char('q') {
+            self.abort_compose();
+            return;
+        }
+        if ctrl && key.code == KeyCode::Char('c') {
+            let body_insert = self.compose.as_ref().is_some_and(|compose| {
+                !compose.sending
+                    && compose.editing
+                    && compose.focus == ComposeField::Body
+                    && compose.body.mode == edtui::EditorMode::Insert
+            });
+            if body_insert {
+                if let Some(compose) = self.compose.as_mut() {
+                    compose.handler.on_key_event(
+                        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+                        &mut compose.body,
+                    );
+                }
+                return;
+            }
+            self.abort_compose();
+            return;
+        }
+        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q'))
+            && self
                 .compose
                 .as_ref()
-                .map(|compose| compose.sending)
-                .unwrap_or(false);
-            if !sending {
-                self.compose = None;
-                self.view = View::List;
-            }
+                .is_some_and(|compose| !compose.editing)
+        {
+            self.abort_compose();
             return;
         }
         let Some(compose) = self.compose.as_mut() else {
@@ -2782,11 +2819,11 @@ impl App {
             self.pending_external_edit = true;
             return;
         }
-        if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        if ctrl && key.code == KeyCode::Char('s') {
             self.send_compose();
             return;
         }
-        if key.code == KeyCode::Char('o') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        if ctrl && key.code == KeyCode::Char('o') {
             self.overlay = Some(Overlay::TextPrompt(TextPromptState {
                 purpose: TextPromptPurpose::AttachmentPath,
                 input: TextField::new(String::new()),
@@ -2794,7 +2831,7 @@ impl App {
             }));
             return;
         }
-        if key.code == KeyCode::Char('x') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        if ctrl && key.code == KeyCode::Char('x') {
             if !compose.attachments.is_empty() {
                 let index = compose.attachment_sel.min(compose.attachments.len() - 1);
                 compose.attachments.remove(index);
@@ -2802,20 +2839,6 @@ impl App {
                     .attachment_sel
                     .min(compose.attachments.len().saturating_sub(1));
             }
-            return;
-        }
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            if compose.editing
-                && compose.focus == ComposeField::Body
-                && compose.body.mode == edtui::EditorMode::Insert
-            {
-                compose.handler.on_key_event(
-                    KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
-                    &mut compose.body,
-                );
-                return;
-            }
-            self.open_confirm(ConfirmIntent::DiscardCompose);
             return;
         }
 

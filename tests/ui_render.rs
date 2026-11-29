@@ -1537,6 +1537,7 @@ async fn compose_ctrl_c_in_insert_mode_only_leaves_insert() {
         app.compose.as_ref().unwrap().body.mode,
         edtui::EditorMode::Insert
     );
+    press(&mut app, KeyCode::Char('x'));
     ctrl(&mut app, 'c');
     assert!(app.compose.is_some(), "compose stays open");
     assert!(app.overlay.is_none(), "no discard confirmation");
@@ -1589,9 +1590,15 @@ async fn compose_ctrl_q_discards_immediately() {
 }
 
 #[tokio::test]
-async fn compose_ctrl_c_requires_confirmation_outside_insert() {
+async fn compose_ctrl_c_confirms_only_after_body_changes() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Enter);
+    for c in "changed body".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
     ctrl(&mut app, 'c');
     assert!(matches!(
         app.overlay.as_ref(),
@@ -1604,6 +1611,56 @@ async fn compose_ctrl_c_requires_confirmation_outside_insert() {
     ctrl(&mut app, 'c');
     press(&mut app, KeyCode::Char('y'));
     assert!(app.compose.is_none());
+}
+
+#[tokio::test]
+async fn compose_esc_and_q_abort_when_body_is_unchanged() {
+    for key in [KeyCode::Esc, KeyCode::Char('q')] {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, key);
+        assert!(app.compose.is_none(), "{key:?} aborts compose");
+        assert!(app.overlay.is_none(), "no confirmation for unchanged body");
+        assert_eq!(app.view, View::List);
+    }
+}
+
+#[tokio::test]
+async fn compose_esc_confirms_abort_only_after_body_changes() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Enter);
+    for c in "body edit".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+    press(&mut app, KeyCode::Esc);
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Confirm(_))
+    ));
+    press(&mut app, KeyCode::Char('n'));
+    assert!(app.compose.is_some());
+    press(&mut app, KeyCode::Char('q'));
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Confirm(_))
+    ));
+    press(&mut app, KeyCode::Char('y'));
+    assert!(app.compose.is_none());
+}
+
+#[tokio::test]
+async fn compose_header_edits_do_not_require_discard_confirmation() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('x'));
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.compose.is_none(), "header-only edits abort immediately");
+    assert!(app.overlay.is_none());
 }
 
 #[tokio::test]

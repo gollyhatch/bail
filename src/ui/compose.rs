@@ -31,6 +31,7 @@ pub struct ComposeState {
     pub error: Option<String>,
     pub attachment_sel: usize,
     pub editing: bool,
+    initial_body: String,
     previous_text: Option<String>,
     previous_identity: usize,
     previous_attachments: Vec<PathBuf>,
@@ -60,6 +61,7 @@ impl ComposeState {
         draft: ComposeDraft,
         attachments: Vec<PathBuf>,
     ) -> Self {
+        let initial_body = draft.body.clone();
         let body = EditorState::new(Lines::from(draft.body));
         Self {
             account,
@@ -78,10 +80,15 @@ impl ComposeState {
             error: None,
             attachment_sel: 0,
             editing: false,
+            initial_body,
             previous_text: None,
             previous_identity: 0,
             previous_attachments: Vec::new(),
         }
+    }
+
+    pub fn body_has_changes(&self) -> bool {
+        self.body_text() != self.initial_body
     }
 
     pub fn body_text(&self) -> String {
