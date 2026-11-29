@@ -2985,8 +2985,31 @@ impl App {
             );
             return;
         }
-        let mut child = match std::process::Command::new("xdg-open")
-            .arg(&url)
+        let configured = self
+            .config
+            .browser
+            .as_deref()
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(str::to_string);
+        let opener = configured.clone().unwrap_or_else(|| "xdg-open".to_string());
+        let mut command = match configured.as_deref() {
+            Some(browser) => {
+                let mut command = std::process::Command::new("sh");
+                command
+                    .arg("-c")
+                    .arg(format!("{browser} \"$1\""))
+                    .arg("bail-browser")
+                    .arg(&url);
+                command
+            }
+            None => {
+                let mut command = std::process::Command::new("xdg-open");
+                command.arg(&url);
+                command
+            }
+        };
+        let mut child = match command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -2994,7 +3017,7 @@ impl App {
         {
             Ok(child) => child,
             Err(error) => {
-                self.toast(ToastKind::Error, format!("cannot run xdg-open: {error}"));
+                self.toast(ToastKind::Error, format!("cannot run {opener}: {error}"));
                 return;
             }
         };
@@ -3006,7 +3029,7 @@ impl App {
             {
                 let _ = events.send(AppEvent::ShowToast {
                     kind: ToastKind::Error,
-                    text: format!("xdg-open exited with {status}"),
+                    text: format!("{opener} exited with {status}"),
                 });
             }
         });
