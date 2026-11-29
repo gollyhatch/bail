@@ -74,8 +74,8 @@ impl ComposeState {
         self.body != self.initial_body
     }
 
-    pub fn body_text(&self) -> String {
-        self.body.clone()
+    pub fn body_text(&self) -> &str {
+        &self.body
     }
 
     pub fn draft_message(&self, identity: Identity) -> OutgoingMessage {

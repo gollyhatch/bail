@@ -368,16 +368,6 @@ pub fn guess_incoming(domain: &str) -> Vec<(&'static str, u16, Security)> {
     out
 }
 
-pub fn guess_pop3(domain: &str) -> Vec<(&'static str, u16, Security)> {
-    let mut out = Vec::new();
-    for host in ["pop", "pop3", "mail"] {
-        out.push((host, 995, Security::Ssl));
-        out.push((host, 110, Security::Starttls));
-    }
-    let _ = domain;
-    out
-}
-
 pub fn guess_outgoing(domain: &str) -> Vec<(&'static str, u16, Security)> {
     let mut out = Vec::new();
     for host in ["smtp", "mail"] {

@@ -25,9 +25,3 @@ pub fn line(text: &str, styles: &Styles) -> Line<'static> {
     push_spans(&mut spans, text, styles);
     Line::from(spans)
 }
-
-pub fn push_key(spans: &mut Vec<Span<'static>>, key: &str, description: &str, styles: &Styles) {
-    spans.push(Span::styled(key.to_string(), styles.key));
-    spans.push(Span::raw(" "));
-    spans.push(Span::styled(description.to_string(), styles.muted));
-}

@@ -115,13 +115,6 @@ impl Envelope {
             .unwrap_or_else(|| "(unknown sender)".to_string())
     }
 
-    pub fn sender_address(&self) -> Option<&str> {
-        self.reply_to
-            .first()
-            .or_else(|| self.from.first())
-            .map(|m| m.address.as_str())
-    }
-
     pub fn sort_date(&self) -> DateTime<Utc> {
         self.date.unwrap_or(DateTime::<Utc>::MIN_UTC)
     }
@@ -319,16 +312,6 @@ impl FolderOverrides {
             archive: account.archive_folder.clone(),
             sent: account.sent_folder.clone(),
             drafts: account.drafts_folder.clone(),
-        }
-    }
-
-    pub fn for_kind(&self, kind: FolderKind) -> Option<&str> {
-        match kind {
-            FolderKind::Trash => self.trash.as_deref(),
-            FolderKind::Archive => self.archive.as_deref(),
-            FolderKind::Sent => self.sent.as_deref(),
-            FolderKind::Drafts => self.drafts.as_deref(),
-            _ => None,
         }
     }
 }

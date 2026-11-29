@@ -2,7 +2,6 @@ use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -465,11 +464,6 @@ pub fn config_default_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("bail")
         .join("config.toml")
-}
-
-pub fn read_theme(path: &Path) -> anyhow::Result<String> {
-    let cfg = Config::load(path).context("loading config")?;
-    Ok(cfg.theme)
 }
 
 #[cfg(test)]

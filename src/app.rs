@@ -742,11 +742,6 @@ impl App {
             .map(|item| item.key.clone())
     }
 
-    pub fn selected_envelope(&self) -> Option<&EnvelopeRef> {
-        let key = self.selected_key()?;
-        self.visible.iter().find(|item| item.key == key)
-    }
-
     fn restore_selection(&mut self, key: Option<MessageKey>) {
         if self.visible.is_empty() {
             self.list.select(None);

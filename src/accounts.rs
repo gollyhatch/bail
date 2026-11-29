@@ -62,10 +62,6 @@ impl AccountRuntime {
         self.idle_started = false;
         self.idle_epoch.fetch_add(1, Ordering::SeqCst);
     }
-
-    pub fn refresh_mail(&mut self, id: AccountId) {
-        self.mail = build_mail(id, &self.cfg, &self.password);
-    }
 }
 
 pub fn build_mail(id: AccountId, cfg: &AccountConfig, password: &str) -> Arc<dyn MailAccount> {

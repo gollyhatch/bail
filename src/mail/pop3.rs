@@ -277,17 +277,8 @@ where
         self.command(&format!("DELE {n}")).await
     }
 
-    pub async fn rset(&mut self) -> Result<(), MailError> {
-        self.command("RSET").await
-    }
-
     pub async fn quit(&mut self) -> Result<(), MailError> {
         self.command("QUIT").await
-    }
-
-    /// Number of lines still buffered. Only used to assert no data is lost on STLS.
-    pub fn buffered(&self) -> usize {
-        self.reader.buffer().len()
     }
 }
 

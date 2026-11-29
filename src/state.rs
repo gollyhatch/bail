@@ -276,12 +276,6 @@ impl TextField {
     pub fn masked(&self) -> String {
         "•".repeat(self.value.chars().count())
     }
-
-    pub fn take_trimmed(&mut self) -> String {
-        let value = self.value.trim().to_string();
-        self.clear();
-        value
-    }
 }
 
 /// Split a header recipient string on commas and semicolons.
