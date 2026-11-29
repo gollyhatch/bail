@@ -96,7 +96,7 @@ const SECTIONS: &[Section] = &[
             ("j / k", "next / previous field"),
             ("g / G", "first / last field"),
             ("Enter", "edit field / commit"),
-            ("Esc", "cancel editing"),
+            ("Esc", "leave body editing / revert header edit"),
             ("Esc / q", "cancel compose when not editing"),
             ("Ctrl+Enter / Alt+Enter", "commit body"),
             ("Ctrl+G", "commit body (fallback)"),

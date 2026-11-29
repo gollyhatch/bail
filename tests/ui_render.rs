@@ -1180,7 +1180,11 @@ async fn compose_navigates_fields_with_jk_and_edits_on_enter() {
     }
     press(&mut app, KeyCode::Esc);
     assert!(!app.compose.as_ref().unwrap().editing);
-    assert_eq!(app.compose.as_ref().unwrap().body_text(), "");
+    assert_eq!(
+        app.compose.as_ref().unwrap().body_text(),
+        "draft",
+        "leaving body editing keeps the body text"
+    );
 
     press(&mut app, KeyCode::Enter);
     for c in "final".chars() {
@@ -1188,7 +1192,11 @@ async fn compose_navigates_fields_with_jk_and_edits_on_enter() {
     }
     app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
     assert!(!app.compose.as_ref().unwrap().editing);
-    assert_eq!(app.compose.as_ref().unwrap().body_text(), "final");
+    assert_eq!(
+        app.compose.as_ref().unwrap().body_text(),
+        "draftfinal",
+        "body retains text from both editing sessions"
+    );
 }
 
 #[tokio::test]
@@ -1649,6 +1657,20 @@ async fn compose_esc_confirms_abort_only_after_body_changes() {
     ));
     press(&mut app, KeyCode::Char('y'));
     assert!(app.compose.is_none());
+}
+
+#[tokio::test]
+async fn compose_esc_keeps_body_text() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Enter);
+    for c in "keep me".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(!app.compose.as_ref().unwrap().editing);
+    assert_eq!(app.compose.as_ref().unwrap().body_text(), "keep me");
 }
 
 #[tokio::test]

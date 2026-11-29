@@ -2861,7 +2861,9 @@ impl App {
                     {
                         compose.commit_edit();
                     } else if key.code == KeyCode::Esc {
-                        compose.cancel_edit();
+                        // Leaving the body editor keeps its text; only the
+                        // header fields revert on Esc.
+                        compose.commit_edit();
                     } else {
                         compose.handler.on_key_event(key, &mut compose.body);
                     }

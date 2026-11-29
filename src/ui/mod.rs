@@ -234,7 +234,7 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
         View::Compose => match app.compose.as_ref() {
             Some(compose) if compose.editing => match compose.focus {
                 crate::keys::ComposeField::Body => {
-                    "Ctrl+Enter/Alt+Enter/Ctrl+G commit · Esc revert · Ctrl+S send · Ctrl+E external"
+                    "Ctrl+Enter/Alt+Enter/Ctrl+G commit · Esc leave · Ctrl+S send · Ctrl+E external"
                 }
                 _ => "Enter commit · Esc revert · Ctrl+S send · Ctrl+E external",
             },
