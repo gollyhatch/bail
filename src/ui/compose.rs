@@ -493,21 +493,6 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     );
 
     let attach_focused = compose.focus == ComposeField::Attachments;
-    let attach_editing = attach_focused && compose.editing;
-    let attach_text = if compose.attachments.is_empty() {
-        "(none)".to_string()
-    } else {
-        compose
-            .attachments
-            .iter()
-            .map(|p| {
-                p.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| p.display().to_string())
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     let [attach_label_area, attach_value_area] =
         Layout::horizontal([Constraint::Length(11), Constraint::Min(1)]).areas(attach_area);
     frame.render_widget(
@@ -517,19 +502,36 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         ))),
         attach_label_area,
     );
-    frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            format!("{attach_text}  (A add, Ctrl+X remove)"),
-            if attach_editing {
-                styles.active_selected
-            } else if attach_focused {
-                styles.selected
-            } else {
-                styles.muted
-            },
-        ))),
-        attach_value_area,
-    );
+    let mut attach_spans = Vec::new();
+    if compose.attachments.is_empty() {
+        attach_spans.push(Span::styled("(none)", styles.muted));
+    } else {
+        for (index, path) in compose.attachments.iter().enumerate() {
+            if index > 0 {
+                attach_spans.push(Span::styled(", ", styles.muted));
+            }
+            let selected = attach_focused && index == compose.attachment_sel;
+            if selected {
+                attach_spans.push(Span::styled("> ", styles.active_selected));
+            }
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string());
+            attach_spans.push(Span::styled(
+                name,
+                if selected {
+                    styles.active_selected
+                } else if attach_focused {
+                    styles.selected
+                } else {
+                    styles.text
+                },
+            ));
+        }
+    }
+    attach_spans.push(Span::styled("  (A add, x remove)", styles.muted));
+    frame.render_widget(Paragraph::new(Line::from(attach_spans)), attach_value_area);
 
     let body_focused = compose.focus == ComposeField::Body;
     let body_editing = body_focused && compose.editing;

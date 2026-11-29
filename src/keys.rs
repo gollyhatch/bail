@@ -45,7 +45,6 @@ pub enum Action {
     PrevField,
     Send,
     CancelCompose,
-    RemoveAttachment,
     NextIdentity,
     PrevIdentity,
     AddIdentity,
@@ -231,9 +230,6 @@ pub fn compose_action(key: &KeyEvent, field: ComposeField) -> Action {
     }
     if ctrl(key, 'p') {
         return Action::PrevField;
-    }
-    if ctrl(key, 'x') {
-        return Action::RemoveAttachment;
     }
     if key.code == KeyCode::Tab {
         return Action::NextField;
@@ -587,10 +583,6 @@ mod tests {
         assert_eq!(compose_action(&ctrl_key('c'), To), Action::CancelCompose);
         assert_eq!(compose_action(&ctrl_key('n'), To), Action::NextField);
         assert_eq!(compose_action(&ctrl_key('p'), To), Action::PrevField);
-        assert_eq!(
-            compose_action(&ctrl_key('x'), Attachments),
-            Action::RemoveAttachment
-        );
         assert_eq!(
             compose_action(&key(KeyCode::Char('x')), To),
             Action::Input('x')

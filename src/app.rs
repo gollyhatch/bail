@@ -2931,13 +2931,18 @@ impl App {
             self.pending_external_edit = true;
             return;
         }
-        if ctrl && key.code == KeyCode::Char('x') {
+        if !ctrl && key.code == KeyCode::Char('x') && compose.focus == ComposeField::Attachments {
             if !compose.attachments.is_empty() {
                 let index = compose.attachment_sel.min(compose.attachments.len() - 1);
                 compose.attachments.remove(index);
-                compose.attachment_sel = compose
-                    .attachment_sel
-                    .min(compose.attachments.len().saturating_sub(1));
+                if compose.attachments.is_empty() {
+                    compose.attachment_sel = 0;
+                    compose.focus = ComposeField::Body;
+                    compose.commit_edit();
+                } else {
+                    compose.attachment_sel =
+                        compose.attachment_sel.min(compose.attachments.len() - 1);
+                }
             }
             return;
         }
@@ -3020,11 +3025,32 @@ impl App {
         }
 
         match key.code {
+            KeyCode::Char('j') | KeyCode::Down if compose.focus == ComposeField::Attachments => {
+                if !compose.attachments.is_empty() {
+                    compose.attachment_sel =
+                        (compose.attachment_sel + 1) % compose.attachments.len();
+                }
+            }
+            KeyCode::Char('k') | KeyCode::Up if compose.focus == ComposeField::Attachments => {
+                if !compose.attachments.is_empty() {
+                    compose.attachment_sel = (compose.attachment_sel + compose.attachments.len()
+                        - 1)
+                        % compose.attachments.len();
+                }
+            }
             KeyCode::Char('j') | KeyCode::Down => {
                 compose.focus = compose.next_field();
                 compose.error = None;
             }
             KeyCode::Char('k') | KeyCode::Up => {
+                compose.focus = compose.prev_field();
+                compose.error = None;
+            }
+            KeyCode::Tab => {
+                compose.focus = compose.next_field();
+                compose.error = None;
+            }
+            KeyCode::BackTab => {
                 compose.focus = compose.prev_field();
                 compose.error = None;
             }

@@ -237,8 +237,14 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
                 crate::keys::ComposeField::Body => {
                     "Ctrl+Enter/Alt+Enter/Ctrl+G commit · Esc leave · Ctrl+S send · Ctrl+E external"
                 }
+                crate::keys::ComposeField::Attachments => {
+                    "j/k select · x remove · Esc done · Ctrl+S send · Ctrl+E external"
+                }
                 _ => "Enter commit · Esc revert · Ctrl+S send · Ctrl+E external",
             },
+            Some(compose) if compose.focus == crate::keys::ComposeField::Attachments => {
+                "j/k select · x remove · Tab field · A attach · Ctrl+S send · Esc/q leave"
+            }
             _ => "j/k field · Enter edit · A attach · Ctrl+S send · Ctrl+E external · Esc/q leave",
         },
     };

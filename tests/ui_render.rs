@@ -763,11 +763,22 @@ async fn compose_attachments_add_multiple_with_completion() {
         bail::keys::ComposeField::Attachments,
         "attachments join the field order when present"
     );
-    press(&mut app, KeyCode::Enter);
-    assert!(app.compose.as_ref().unwrap().editing);
-    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.compose.as_ref().unwrap().attachment_sel, 1);
+    press(&mut app, KeyCode::Char('x'));
+    let attachments = &app.compose.as_ref().unwrap().attachments;
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(
+        attachments[0].file_name().unwrap().to_string_lossy(),
+        "note.txt"
+    );
+
     ctrl(&mut app, 'x');
-    assert_eq!(app.compose.as_ref().unwrap().attachments.len(), 1);
+    assert_eq!(
+        app.compose.as_ref().unwrap().attachments.len(),
+        1,
+        "Ctrl+X no longer removes a random attachment"
+    );
 }
 
 #[tokio::test]
