@@ -2815,6 +2815,13 @@ impl App {
         if compose.sending {
             return;
         }
+        if compose.editing
+            && compose.focus == ComposeField::Body
+            && (ctrl && key.code == KeyCode::Char('g'))
+        {
+            compose.commit_edit();
+            return;
+        }
         if (ctrl && key.code == KeyCode::Char('e'))
             || (alt && key.code == KeyCode::Char('e'))
             || key.code == KeyCode::F(4)
@@ -2848,7 +2855,10 @@ impl App {
         if compose.editing {
             match compose.focus {
                 ComposeField::Body => {
-                    if key.code == KeyCode::Enter && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    if key.code == KeyCode::Enter
+                        && (key.modifiers.contains(KeyModifiers::CONTROL)
+                            || key.modifiers.contains(KeyModifiers::ALT))
+                    {
                         compose.commit_edit();
                     } else if key.code == KeyCode::Esc {
                         compose.cancel_edit();

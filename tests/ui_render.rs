@@ -1652,6 +1652,24 @@ async fn compose_esc_confirms_abort_only_after_body_changes() {
 }
 
 #[tokio::test]
+async fn compose_body_commit_keys_work() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Enter);
+    for c in "text".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+    assert!(!app.compose.as_ref().unwrap().editing);
+    assert_eq!(app.compose.as_ref().unwrap().body_text(), "text");
+
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'g');
+    assert!(!app.compose.as_ref().unwrap().editing);
+}
+
+#[tokio::test]
 async fn compose_external_editor_shortcuts_are_received() {
     for key in [
         KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL),
