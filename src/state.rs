@@ -89,6 +89,10 @@ pub enum Overlay {
     TextPrompt(TextPromptState),
 }
 
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextField {
     pub value: String,
@@ -164,7 +168,7 @@ impl TextField {
         let mut idx = self.cursor;
         while idx < self.value.len() {
             let (next, ch) = self.char_at(idx);
-            if ch.is_whitespace() {
+            if !is_word_char(ch) {
                 idx = next;
             } else {
                 break;
@@ -172,7 +176,7 @@ impl TextField {
         }
         while idx < self.value.len() {
             let (next, ch) = self.char_at(idx);
-            if ch.is_whitespace() {
+            if !is_word_char(ch) {
                 break;
             }
             idx = next;
@@ -181,8 +185,40 @@ impl TextField {
     }
 
     pub fn delete_word_back(&mut self) {
-        let start = self.word_start_before(self.cursor);
-        self.value.replace_range(start..self.cursor, "");
+        let end = self.cursor;
+        let mut idx = end;
+        // Shell-like behavior: trailing whitespace belongs to the word, but
+        // punctuation is a hard boundary and is removed on its own pass.
+        while idx > 0 {
+            let (prev, ch) = self.char_before(idx);
+            if ch.is_whitespace() {
+                idx = prev;
+            } else {
+                break;
+            }
+        }
+        let mut start = idx;
+        if idx > 0 {
+            let (_, ch) = self.char_before(idx);
+            if is_word_char(ch) {
+                while start > 0 {
+                    let (prev, ch) = self.char_before(start);
+                    if !is_word_char(ch) {
+                        break;
+                    }
+                    start = prev;
+                }
+            } else {
+                while start > 0 {
+                    let (prev, ch) = self.char_before(start);
+                    if ch.is_whitespace() || is_word_char(ch) {
+                        break;
+                    }
+                    start = prev;
+                }
+            }
+        }
+        self.value.replace_range(start..end, "");
         self.cursor = start;
     }
 
@@ -199,7 +235,7 @@ impl TextField {
         let mut idx = from.min(self.value.len());
         while idx > 0 {
             let (prev, ch) = self.char_before(idx);
-            if ch.is_whitespace() {
+            if !is_word_char(ch) {
                 idx = prev;
             } else {
                 break;
@@ -207,7 +243,7 @@ impl TextField {
         }
         while idx > 0 {
             let (prev, ch) = self.char_before(idx);
-            if ch.is_whitespace() {
+            if !is_word_char(ch) {
                 break;
             }
             idx = prev;
@@ -339,6 +375,26 @@ mod tests {
         field.kill_to_end();
         assert_eq!(field.value, "hello");
         assert_eq!(field.cursor, 5);
+    }
+
+    #[test]
+    fn word_deletion_stops_at_punctuation() {
+        let mut field = TextField::new("path/to-file.txt");
+        field.end();
+        field.delete_word_back();
+        assert_eq!(field.value, "path/to-file.");
+        field.delete_word_back();
+        assert_eq!(field.value, "path/to-file");
+        field.delete_word_back();
+        assert_eq!(field.value, "path/to-");
+        field.delete_word_back();
+        assert_eq!(field.value, "path/to");
+        field.delete_word_back();
+        assert_eq!(field.value, "path/");
+        field.delete_word_back();
+        assert_eq!(field.value, "path");
+        field.delete_word_back();
+        assert_eq!(field.value, "");
     }
 
     #[test]
