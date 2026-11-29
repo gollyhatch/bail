@@ -98,10 +98,16 @@ async fn fetch_response(uid: u32, headers_only: bool) -> Vec<u8> {
 }
 
 async fn serve(listener: TcpListener, commands: Arc<Mutex<Vec<String>>>, advertise_move: bool) {
-    let Ok((socket, _)) = listener.accept().await else {
-        return;
-    };
-    let _ = handle(socket, commands, advertise_move).await;
+    // The watcher keeps a dedicated IDLE connection while scanning on another.
+    loop {
+        let Ok((socket, _)) = listener.accept().await else {
+            return;
+        };
+        let commands = commands.clone();
+        tokio::spawn(async move {
+            let _ = handle(socket, commands, advertise_move).await;
+        });
+    }
 }
 
 async fn handle(
@@ -450,4 +456,171 @@ async fn imap_idle_reports_mailbox_activity() {
     let seen = commands.lock().unwrap().join("\n");
     assert!(seen.contains("IDLE"), "{seen}");
     assert!(seen.contains("DONE"), "{seen}");
+}
+
+#[derive(Default)]
+struct RecordingNotifier {
+    notified: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl bail::watch::Notifier for RecordingNotifier {
+    async fn notify(
+        &self,
+        account: &AccountConfig,
+        envelope: &bail::mail::Envelope,
+    ) -> Result<(), String> {
+        self.notified
+            .lock()
+            .unwrap()
+            .push(format!("{}: {}", account.name, envelope.subject));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_rescans_inbox_after_idle_activity() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(serve(listener, commands.clone(), true));
+
+    let mut account_cfg = config();
+    account_cfg.incoming.port = port;
+
+    // Both seeded messages are already reported, so the initial scan stays quiet.
+    let cache = tokio::sync::Mutex::new(bail::watch::SeenCache::default());
+    {
+        let mut seen = cache.lock().await;
+        for uid in [1, 2] {
+            seen.seen.insert(bail::watch::mail_key(
+                &account_cfg,
+                &bail::mail::Envelope {
+                    uid,
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cache_path = dir.path().join("check-seen.json");
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker_notifier = notifier.clone();
+    let worker = tokio::spawn(async move {
+        bail::watch::watch_account(
+            0,
+            &account_cfg,
+            50,
+            &cache,
+            &cache_path,
+            worker_notifier.as_ref(),
+        )
+        .await
+    });
+
+    // The mock server sends "* 3 EXISTS" from IDLE, which must trigger a rescan.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let fetches = commands
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|command| command.contains("FETCH") && command.contains("UID"))
+            .count();
+        if fetches >= 2 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "watcher did not rescan after IDLE activity: {:?}",
+            commands.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    worker.abort();
+    assert!(
+        notifier.notified.lock().unwrap().is_empty(),
+        "cached messages are not reported again"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_command_notifies_about_new_mail() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(serve(listener, Arc::new(Mutex::new(Vec::new())), true));
+
+    let dir = tempfile::tempdir().unwrap();
+    let config_path = dir.path().join("bail.toml");
+    std::fs::write(
+        &config_path,
+        format!(
+            r#"
+[[accounts]]
+name = "Mock"
+email = "me@example.com"
+password = "secret"
+
+[accounts.incoming]
+protocol = "imap"
+host = "127.0.0.1"
+port = {port}
+security = "none"
+username = "me@example.com"
+
+[accounts.outgoing]
+host = "127.0.0.1"
+port = 1
+security = "none"
+username = "me@example.com"
+"#
+        ),
+    )
+    .unwrap();
+
+    let exe = env!("CARGO_BIN_EXE_bail");
+    let mut child = std::process::Command::new(exe)
+        .arg("--config")
+        .arg(&config_path)
+        .arg("watch")
+        .env("XDG_CACHE_HOME", dir.path().join("cache"))
+        .env("XDG_STATE_HOME", dir.path().join("state"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let stdout = child.stdout.take().unwrap();
+    let collected = Arc::new(Mutex::new(String::new()));
+    let sink = collected.clone();
+    let reader = std::thread::spawn(move || {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(stdout);
+        let mut line = String::new();
+        while matches!(reader.read_line(&mut line), Ok(size) if size > 0) {
+            sink.lock().unwrap().push_str(&line);
+            line.clear();
+        }
+    });
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let both_reported = |text: &str| {
+        text.contains("New mail: First seeded subject")
+            && text.contains("New mail: Second seeded subject")
+    };
+    while !both_reported(&collected.lock().unwrap()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "watch did not report the seeded mail: {}",
+            collected.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        matches!(child.try_wait(), Ok(None)),
+        "watch keeps running after the initial scan"
+    );
+    child.kill().unwrap();
+    child.wait().unwrap();
+    reader.join().unwrap();
 }

@@ -2,7 +2,7 @@ use std::io::Read;
 use std::process::ExitCode;
 
 use bail::app::App;
-use bail::cli::SendArgs;
+use bail::cli::{SendArgs, WatchArgs};
 use bail::config::{Config, resolve_path};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
@@ -22,6 +22,8 @@ enum Command {
     Send(SendArgs),
     /// Check configured inboxes and notify about new mail
     Check,
+    /// Watch inboxes over IDLE and notify about new mail as it arrives
+    Watch(WatchArgs),
 }
 
 fn init_tracing() -> Option<tracing_appender::non_blocking::WorkerGuard> {
@@ -51,6 +53,22 @@ fn main() -> ExitCode {
         }
     };
     let _guard = init_tracing();
+
+    if let Some(Command::Watch(args)) = &cli.command
+        && args.daemon
+        && !bail::cli::is_daemon_child()
+    {
+        return match bail::cli::spawn_daemon() {
+            Ok(pid) => {
+                println!("bail: watching in the background (pid {pid})");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("bail: watch: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -86,6 +104,15 @@ fn main() -> ExitCode {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("bail: check: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Some(Command::Watch(_)) => {
+            return match runtime.block_on(bail::watch::run(&config)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("bail: watch: {error}");
                     ExitCode::FAILURE
                 }
             };
@@ -126,6 +153,32 @@ mod tests {
     fn parses_check_command() {
         let cli = Cli::try_parse_from(["bail", "check"]).unwrap();
         assert!(matches!(cli.command, Some(Command::Check)));
+    }
+
+    #[test]
+    fn parses_watch_command_and_daemon_flag() {
+        let cli = Cli::try_parse_from(["bail", "watch"]).unwrap();
+        let Some(Command::Watch(args)) = cli.command else {
+            panic!("expected watch command");
+        };
+        assert!(!args.daemon);
+
+        let cli = Cli::try_parse_from(["bail", "watch", "-d"]).unwrap();
+        let Some(Command::Watch(args)) = cli.command else {
+            panic!("expected watch command");
+        };
+        assert!(args.daemon);
+
+        let cli =
+            Cli::try_parse_from(["bail", "--config", "/tmp/c.toml", "watch", "--daemon"]).unwrap();
+        assert_eq!(
+            cli.config.as_deref(),
+            Some(std::path::Path::new("/tmp/c.toml"))
+        );
+        let Some(Command::Watch(args)) = cli.command else {
+            panic!("expected watch command");
+        };
+        assert!(args.daemon);
     }
 
     #[test]
