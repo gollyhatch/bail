@@ -725,7 +725,7 @@ async fn compose_attachment_tab_cycles_multiple_matches() {
     std::fs::write(dir.path().join("beta.txt"), b"b").unwrap();
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Char('A'));
+    press(&mut app, KeyCode::Char('a'));
     for c in format!("{}/", dir.path().display()).chars() {
         press(&mut app, KeyCode::Char(c));
     }
@@ -758,7 +758,7 @@ async fn compose_attachments_add_multiple_with_completion() {
     std::fs::write(&second, b"also attached").unwrap();
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    press(&mut app, KeyCode::Char('A'));
+    press(&mut app, KeyCode::Char('a'));
     assert!(matches!(
         app.overlay.as_ref(),
         Some(bail::state::Overlay::AttachmentPath(_))

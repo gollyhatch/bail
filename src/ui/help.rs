@@ -94,7 +94,7 @@ const SECTIONS: &[Section] = &[
         title: "COMPOSE",
         entries: &[
             ("i", "change sender identity"),
-            ("A", "attach file"),
+            ("a", "attach file"),
             ("x", "remove selected attachment"),
             ("j / k", "select attachment"),
             ("e", "edit message in external editor"),

@@ -2896,7 +2896,7 @@ impl App {
             self.pending_external_edit = true;
             return;
         }
-        if !ctrl && key.code == KeyCode::Char('A') {
+        if !ctrl && key.code == KeyCode::Char('a') {
             self.overlay = Some(Overlay::AttachmentPath(
                 crate::ui::attachment_prompt::AttachmentPathState::new(),
             ));

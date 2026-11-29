@@ -160,7 +160,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         )),
     ];
     if compose.attachments.is_empty() {
-        lines.push(Line::from(Span::styled("  (none)   A add", styles.muted)));
+        lines.push(Line::from(Span::styled("  (none)   a add", styles.muted)));
     } else {
         for (index, path) in compose.attachments.iter().enumerate() {
             let selected = index == compose.attachment_sel;
@@ -196,7 +196,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             ]));
         }
         lines.push(Line::from(Span::styled(
-            "    j/k select · x remove · A add more",
+            "    j/k select · x remove · a add more",
             styles.muted,
         )));
     }
@@ -234,7 +234,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     );
     frame.render_widget(
         Paragraph::new(super::hints::line(
-            "i identity · A add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave",
+            "i identity · a add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave",
             &styles,
         ))
         .style(styles.base),
