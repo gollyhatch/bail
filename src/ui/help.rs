@@ -23,9 +23,8 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+R", "refresh accounts"),
             ("Ctrl+C", "quit"),
             ("?", "show help"),
-            ("A", "add account"),
-            ("Ctrl+,", "account settings"),
-            ("S", "account settings"),
+            ("S", "settings"),
+            ("Ctrl+,", "settings"),
             ("gi", "unified inbox"),
             ("ga", "archive folder"),
             ("gd", "drafts folder"),
@@ -147,6 +146,21 @@ const SECTIONS: &[Section] = &[
             ("Delete", "remove identity"),
             ("Ctrl+S", "save account"),
             ("Esc", "cancel wizard"),
+        ],
+    },
+    Section {
+        title: "SETTINGS",
+        entries: &[
+            ("j / k", "next / previous setting"),
+            ("g / G", "first / last setting"),
+            ("h / l", "change theme, toggle, or pick a value"),
+            (
+                "Enter",
+                "edit a value, toggle, open the theme picker or an account",
+            ),
+            ("+ Add account", "add a new account"),
+            ("Ctrl+S", "save settings"),
+            ("Esc / q", "close without saving"),
         ],
     },
     Section {

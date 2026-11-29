@@ -81,7 +81,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             (
                 "✉",
                 "No accounts configured".to_string(),
-                "Press A to add one",
+                "Press S, then Enter on + Add account",
             )
         } else if !app.filter.is_empty() {
             (

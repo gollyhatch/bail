@@ -1,3 +1,4 @@
+pub mod account_settings;
 pub mod attachment_prompt;
 pub mod compose;
 pub mod folder_palette;
@@ -338,14 +339,19 @@ fn render_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
         help::render(state, frame, area, &styles);
         return;
     }
-    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_mut() {
+    if let Some(Overlay::Settings(state)) = app.overlay.as_mut() {
         settings::render(state, frame, area, &styles);
+        return;
+    }
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_mut() {
+        account_settings::render(state, frame, area, &styles);
         return;
     }
     match &app.overlay {
         Some(Overlay::Help(_)) => {}
         Some(Overlay::Filter(state)) => modal::render_filter_prompt(state, frame, area, &styles),
         Some(Overlay::Search(state)) => search::render(state, frame, area, &styles),
+        Some(Overlay::Settings(_)) => {}
         Some(Overlay::AccountSettings(_)) => {}
         Some(Overlay::Confirm(state)) => modal::render_confirm(state, frame, area, &styles),
         Some(Overlay::Password(state)) => {

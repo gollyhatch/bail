@@ -27,7 +27,8 @@ use crate::state::{
 };
 use crate::theme::AppTheme;
 use crate::ui;
-use crate::ui::settings::AccountSettingsState;
+use crate::ui::account_settings::AccountSettingsState;
+use crate::ui::settings::SettingsState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionKind {
@@ -57,6 +58,7 @@ pub enum SaveIntent {
     Theme,
     Wizard,
     Settings,
+    Preferences,
 }
 
 #[derive(Debug)]
@@ -213,6 +215,10 @@ pub struct App {
     pub save_intent: Option<SaveIntent>,
     pub wizard_pending_account: Option<AccountConfig>,
     pub settings_pending: Option<(usize, AccountConfig)>,
+    /// Config written by the settings screen, applied when the save completes.
+    pub preferences_pending: Option<Config>,
+    /// Settings screen parked while a subsection (theme picker, account) is open.
+    pub settings_suspended: Option<SettingsState>,
     pub pending_compose: Option<(MessageKey, PendingComposeKind)>,
     pub password_queue: Vec<usize>,
     pub idle_pending: HashSet<AccountId>,
@@ -303,6 +309,8 @@ impl App {
             save_intent: None,
             wizard_pending_account: None,
             settings_pending: None,
+            preferences_pending: None,
+            settings_suspended: None,
             pending_compose: None,
             password_queue: Vec::new(),
             idle_pending: HashSet::new(),
@@ -683,8 +691,7 @@ impl App {
             Action::Refresh => self.refresh_all(),
             Action::FolderPalette => self.open_folder_palette(Vec::new()),
             Action::ThemePicker => self.open_theme_picker(),
-            Action::AccountWizard => self.open_wizard(),
-            Action::AccountSettings => self.open_account_settings(),
+            Action::Settings => self.open_settings(),
             Action::MoveDown => self.nav(1, false),
             Action::MoveUp => self.nav(-1, false),
             Action::First => self.nav(0, true),
@@ -1372,15 +1379,18 @@ impl App {
                     self.config.accounts.push(account.clone());
                     let runtime = AccountRuntime::new(idx, account);
                     self.accounts.push(runtime);
-                    self.overlay = None;
                     self.spawn_account_sync(idx);
                     self.rebuild_unified();
                     self.toast(ToastKind::Success, "Account added");
+                    if self.settings_suspended.is_some() {
+                        self.resume_settings();
+                    } else {
+                        self.overlay = None;
+                    }
                 }
             }
             (Ok(()), Some(SaveIntent::Settings)) => {
                 if let Some((idx, account)) = self.settings_pending.take() {
-                    self.overlay = None;
                     if let Some(existing) = self.config.accounts.get_mut(idx) {
                         *existing = account.clone();
                     }
@@ -1410,7 +1420,31 @@ impl App {
                     self.spawn_account_sync(idx);
                     self.rebuild_unified();
                     self.toast(ToastKind::Success, "Account settings saved");
+                    if self.settings_suspended.is_some() {
+                        self.resume_settings();
+                    } else {
+                        self.overlay = None;
+                    }
                 }
+            }
+            (Ok(()), Some(SaveIntent::Preferences)) => {
+                if let Some(config) = self.preferences_pending.take() {
+                    self.config = config;
+                    self.theme = AppTheme::load(&self.config.theme);
+                    self.images_enabled = self.config.images;
+                    self.threads = self.config.threads;
+                    self.expanded.clear();
+                    self.refresh_visible();
+                }
+                self.overlay = None;
+                self.toast(ToastKind::Success, "Settings saved");
+            }
+            (Err(error), Some(SaveIntent::Preferences)) => {
+                self.preferences_pending = None;
+                if let Some(Overlay::Settings(state)) = self.overlay.as_mut() {
+                    state.error = Some(format!("cannot save config: {error}"));
+                }
+                self.toast(ToastKind::Error, format!("config: {error}"));
             }
             (Err(error), Some(SaveIntent::Settings)) => {
                 self.settings_pending = None;
@@ -1535,13 +1569,23 @@ impl App {
         ));
     }
 
-    fn open_account_settings(&mut self) {
-        let account = self
-            .selected_folder
-            .as_ref()
-            .map(|(account, _)| *account)
-            .or_else(|| self.selected_key().map(|key| key.account))
-            .unwrap_or(0);
+    /// Open the settings screen with the general options and account subsections.
+    fn open_settings(&mut self) {
+        self.settings_suspended = None;
+        self.overlay = Some(Overlay::Settings(SettingsState::new(&self.config)));
+    }
+
+    /// Return from a subsection to the settings screen, keeping its unsaved edits.
+    fn resume_settings(&mut self) {
+        let Some(mut state) = self.settings_suspended.take() else {
+            self.overlay = None;
+            return;
+        };
+        state.sync_from_config(&self.config);
+        self.overlay = Some(Overlay::Settings(state));
+    }
+
+    fn open_account_settings(&mut self, account: usize) {
         let Some(runtime) = self.accounts.get(account) else {
             self.toast(ToastKind::Warning, "No account to configure");
             return;
@@ -1593,6 +1637,27 @@ impl App {
         self.overlay = Some(Overlay::ThemePicker(
             ui::theme_picker::ThemePickerState::new(self.theme.clone()),
         ));
+    }
+
+    fn save_settings(&mut self, state: SettingsState) {
+        let config = match state.build_config(&self.config) {
+            Ok(config) => config,
+            Err(error) => {
+                let mut state = state;
+                state.error = Some(error);
+                self.overlay = Some(Overlay::Settings(state));
+                return;
+            }
+        };
+        if let Err(error) = config.validate() {
+            let mut state = state;
+            state.error = Some(error.to_string());
+            self.overlay = Some(Overlay::Settings(state));
+            return;
+        }
+        self.preferences_pending = Some(config.clone());
+        self.overlay = Some(Overlay::Settings(state));
+        self.save_config_with(config, SaveIntent::Preferences);
     }
 
     fn handle_overlay_key(&mut self, key: KeyEvent) {
@@ -1662,12 +1727,44 @@ impl App {
                     _ => self.overlay = Some(Overlay::Help(state)),
                 }
             }
-            Overlay::AccountSettings(mut state) => match state.handle_key(key) {
+            Overlay::Settings(mut state) => match state.handle_key(key) {
                 ui::settings::SettingsAction::Save => {
-                    self.save_account_settings(state);
+                    self.save_settings(state);
                 }
                 ui::settings::SettingsAction::Cancel => {}
+                ui::settings::SettingsAction::OpenThemePicker => {
+                    // Carry the theme chosen with h/l into the picker and preview it,
+                    // so cancelling returns to that choice rather than the saved one.
+                    if state.theme != self.config.theme {
+                        self.config.theme = state.theme.clone();
+                        self.theme = AppTheme::load(&self.config.theme);
+                    }
+                    self.settings_suspended = Some(state);
+                    self.open_theme_picker();
+                }
+                ui::settings::SettingsAction::OpenAccount(account) => {
+                    if self.accounts.get(account).is_some() {
+                        self.settings_suspended = Some(state);
+                        self.open_account_settings(account);
+                    } else {
+                        state.error = Some("account unavailable".to_string());
+                        self.overlay = Some(Overlay::Settings(state));
+                    }
+                }
+                ui::settings::SettingsAction::AddAccount => {
+                    self.settings_suspended = Some(state);
+                    self.open_wizard();
+                }
                 ui::settings::SettingsAction::None => {
+                    self.overlay = Some(Overlay::Settings(state));
+                }
+            },
+            Overlay::AccountSettings(mut state) => match state.handle_key(key) {
+                ui::account_settings::SettingsAction::Save => {
+                    self.save_account_settings(state);
+                }
+                ui::account_settings::SettingsAction::Cancel => self.resume_settings(),
+                ui::account_settings::SettingsAction::None => {
                     self.overlay = Some(Overlay::AccountSettings(state));
                 }
             },
@@ -1963,12 +2060,14 @@ impl App {
                         let name = self.config.theme.clone();
                         self.theme = AppTheme::load(&name);
                         self.save_config(SaveIntent::Theme);
+                        self.resume_settings();
                     } else {
                         self.overlay = Some(Overlay::ThemePicker(state));
                     }
                 }
                 Action::CancelOverlay => {
                     self.theme = state.previous;
+                    self.resume_settings();
                 }
                 action => {
                     if ui::compose::edit_field(&mut state.input, action) {
@@ -1981,6 +2080,9 @@ impl App {
             Overlay::Wizard(state) => {
                 self.overlay = Some(Overlay::Wizard(state));
                 self.handle_wizard_key(key);
+                if self.overlay.is_none() && self.settings_suspended.is_some() {
+                    self.resume_settings();
+                }
             }
         }
     }

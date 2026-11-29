@@ -296,6 +296,28 @@ fn ctrl(app: &mut App, c: char) {
     app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
 }
 
+/// Walk the settings screen into its account subsection (single-account fixtures).
+fn open_account_settings(app: &mut App) {
+    press(app, KeyCode::Char('S'));
+    assert!(
+        matches!(
+            app.overlay.as_ref(),
+            Some(bail::state::Overlay::Settings(_))
+        ),
+        "S opens the settings screen"
+    );
+    press(app, KeyCode::Char('G'));
+    press(app, KeyCode::Char('k'));
+    press(app, KeyCode::Enter);
+    assert!(
+        matches!(
+            app.overlay.as_ref(),
+            Some(bail::state::Overlay::AccountSettings(_))
+        ),
+        "the account row opens the account settings subsection"
+    );
+}
+
 #[tokio::test]
 async fn renders_unified_inbox() {
     let mut app = app();
@@ -1444,19 +1466,263 @@ async fn theme_search_supports_readline_editing() {
 }
 
 #[tokio::test]
-async fn account_settings_navigates_identities_and_sets_default() {
+async fn settings_screen_lists_general_options_and_accounts() {
     use bail::state::Overlay;
-    use bail::ui::settings::SettingsField;
+    let mut app = app();
+    press(&mut app, KeyCode::Char('S'));
+    assert!(matches!(app.overlay.as_ref(), Some(Overlay::Settings(_))));
+    let text = render(&mut app, 120, 40);
+    for needle in [
+        "Settings",
+        "APPEARANCE",
+        "Theme",
+        "Page size",
+        "List margin",
+        "Threads",
+        "COMPOSER",
+        "Browser",
+        "ACCOUNTS",
+        "Personal <me@example.com>",
+    ] {
+        assert!(text.contains(needle), "missing {needle:?}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn settings_row_order_matches_the_screen() {
+    use bail::state::Overlay;
+    use bail::ui::settings::SettingsRow;
 
     let mut app = app();
-    ctrl(&mut app, ',');
+    press(&mut app, KeyCode::Char('S'));
+    let text = render(&mut app, 120, 40);
+    let margin = text.find("List margin (v)").expect("margin row");
+    let images = text.find("Images").expect("images row");
+    let threads = text.find("Threads").expect("threads row");
+    let browser = text.find("Browser").expect("browser row");
+    assert!(
+        margin < images && images < threads && threads < browser,
+        "rendered order: {text}"
+    );
+
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    let mut rows = Vec::new();
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Char('j'));
+        if let Some(Overlay::Settings(state)) = app.overlay.as_ref() {
+            rows.push(state.row());
+        }
+    }
+    assert_eq!(
+        rows,
+        [
+            SettingsRow::Images,
+            SettingsRow::Threads,
+            SettingsRow::Browser
+        ],
+        "j follows the rendered order"
+    );
+}
+
+#[tokio::test]
+async fn settings_enter_opens_the_theme_picker_and_returns() {
+    use bail::state::Overlay;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.config_path = dir.path().join("config.toml");
+
+    press(&mut app, KeyCode::Char('S'));
+    // Stage an edit that must survive the subsection round trip.
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "42".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(app.overlay.as_ref(), Some(Overlay::ThemePicker(_))),
+        "Enter on the theme row opens the theme selector"
+    );
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Dark themes"), "{text}");
+
+    press(&mut app, KeyCode::Esc);
+    match app.overlay.as_ref() {
+        Some(Overlay::Settings(state)) => {
+            assert_eq!(state.page_size.value, "42", "staged edits are kept");
+            assert_eq!(state.theme, app.config.theme);
+        }
+        other => panic!("expected the settings screen, got {other:?}"),
+    }
+
+    press(&mut app, KeyCode::Char('g'));
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(app.overlay.as_ref(), Some(Overlay::Settings(_))),
+        "confirming the theme returns to settings"
+    );
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+}
+
+#[tokio::test]
+async fn settings_save_writes_general_options() {
+    use bail::state::Overlay;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let mut app = app();
+    app.config_path = path.clone();
+    press(&mut app, KeyCode::Char('S'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "50".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 's');
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while matches!(app.overlay, Some(Overlay::Settings(_))) {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let event = tokio::time::timeout(remaining, app.events_rx.recv())
+            .await
+            .expect("settings save timed out")
+            .expect("event channel closed");
+        app.on_event(event);
+    }
+    assert!(app.overlay.is_none(), "saving closes the settings screen");
+    assert_eq!(app.config.page_size, 50);
+    assert!(app.config.images, "Enter toggles a switch");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("page_size = 50"), "{saved}");
+    assert!(saved.contains("images = true"), "{saved}");
+}
+
+#[tokio::test]
+async fn settings_reject_invalid_numbers() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('S'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    press(&mut app, KeyCode::Char('0'));
+    press(&mut app, KeyCode::Enter);
+    let text = render(&mut app, 120, 40);
+    assert!(
+        text.contains("page size must be a number greater than zero"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn settings_account_row_opens_the_subsection_and_returns() {
+    use bail::state::Overlay;
+    let mut app = app();
+    press(&mut app, KeyCode::Char('S'));
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Enter);
+    ctrl(&mut app, 'u');
+    for c in "33".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Enter);
     assert!(matches!(
         app.overlay.as_ref(),
         Some(Overlay::AccountSettings(_))
     ));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Account settings"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    match app.overlay.as_ref() {
+        Some(Overlay::Settings(state)) => {
+            assert_eq!(state.page_size.value, "33", "staged edits are kept");
+        }
+        other => panic!("expected the settings screen, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn settings_add_account_row_opens_the_wizard() {
+    use bail::state::Overlay;
+    use bail::ui::settings::SettingsRow;
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('S'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("+ Add account"), "{text}");
+
+    press(&mut app, KeyCode::Char('G'));
+    match app.overlay.as_ref() {
+        Some(Overlay::Settings(state)) => assert_eq!(state.row(), SettingsRow::AddAccount),
+        other => panic!("expected the settings screen, got {other:?}"),
+    }
+    press(&mut app, KeyCode::Enter);
+    assert!(
+        matches!(app.overlay.as_ref(), Some(Overlay::Wizard(_))),
+        "the add row opens the account wizard"
+    );
+    press(&mut app, KeyCode::Esc);
+    assert!(
+        matches!(app.overlay.as_ref(), Some(Overlay::Settings(_))),
+        "cancelling the wizard returns to settings"
+    );
+}
+
+#[tokio::test]
+async fn settings_without_accounts_still_offers_add_account() {
+    use bail::state::Overlay;
+    let mut app = App::new(Config::default(), "/tmp/bail-no-accounts-test.toml".into())
+        .await
+        .unwrap();
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none(), "the first-run wizard is dismissed");
+    press(&mut app, KeyCode::Char('S'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("+ Add account"), "{text}");
+    assert!(text.contains("(no accounts yet)"), "{text}");
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(app.overlay.as_ref(), Some(Overlay::Wizard(_))));
+}
+
+#[tokio::test]
+async fn a_no_longer_opens_the_account_wizard() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('A'));
+    assert!(app.overlay.is_none(), "the A shortcut is gone");
+}
+
+#[tokio::test]
+async fn account_settings_navigates_identities_and_sets_default() {
+    use bail::state::Overlay;
+    use bail::ui::account_settings::SettingsField;
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('S'));
+    assert!(
+        matches!(app.overlay.as_ref(), Some(Overlay::Settings(_))),
+        "S opens settings"
+    );
     press(&mut app, KeyCode::Esc);
     // Fallback for terminals that deliver Ctrl+, as a plain comma.
     press(&mut app, KeyCode::Char(','));
+    assert!(matches!(app.overlay.as_ref(), Some(Overlay::Settings(_))));
+    press(&mut app, KeyCode::Esc);
+    open_account_settings(&mut app);
     assert!(matches!(
         app.overlay.as_ref(),
         Some(Overlay::AccountSettings(_))
@@ -1544,9 +1810,9 @@ async fn account_settings_navigates_identities_and_sets_default() {
 #[tokio::test]
 async fn account_settings_identity_fields_are_editable() {
     use bail::state::Overlay;
-    use bail::ui::settings::{FIELDS, SettingsField};
+    use bail::ui::account_settings::{FIELDS, SettingsField};
     let mut app = app();
-    ctrl(&mut app, ',');
+    open_account_settings(&mut app);
     if let Some(Overlay::AccountSettings(state)) = app.overlay.as_mut() {
         state.focus = FIELDS
             .iter()
@@ -1603,9 +1869,9 @@ async fn account_settings_identity_fields_are_editable() {
 #[tokio::test]
 async fn account_settings_field_navigation_does_not_wrap() {
     use bail::state::Overlay;
-    use bail::ui::settings::{FIELDS, SettingsField};
+    use bail::ui::account_settings::{FIELDS, SettingsField};
     let mut app = app();
-    ctrl(&mut app, ',');
+    open_account_settings(&mut app);
     press(&mut app, KeyCode::Char('G'));
     if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
         assert_eq!(state.field(), SettingsField::IdentityEmail);
@@ -1637,7 +1903,7 @@ async fn account_settings_field_navigation_does_not_wrap() {
 #[tokio::test]
 async fn account_settings_scroll_keeps_lower_fields_visible() {
     let mut app = app();
-    ctrl(&mut app, ',');
+    open_account_settings(&mut app);
     press(&mut app, KeyCode::Char('G'));
     let text = render(&mut app, 120, 20);
     assert!(text.contains("Identity email"), "{text}");
@@ -1654,14 +1920,19 @@ async fn account_settings_scroll_keeps_lower_fields_visible() {
 async fn account_settings_q_closes_only_when_not_editing() {
     use bail::state::Overlay;
     let mut app = app();
-    ctrl(&mut app, ',');
+    open_account_settings(&mut app);
+    press(&mut app, KeyCode::Char('q'));
+    assert!(
+        matches!(app.overlay.as_ref(), Some(Overlay::Settings(_))),
+        "q returns from the account subsection to settings"
+    );
     press(&mut app, KeyCode::Char('q'));
     assert!(
         app.overlay.is_none(),
-        "q closes settings in navigation mode"
+        "q closes the settings screen in navigation mode"
     );
 
-    ctrl(&mut app, ',');
+    open_account_settings(&mut app);
     press(&mut app, KeyCode::Enter);
     assert!(matches!(
         app.overlay.as_ref(),
@@ -1707,7 +1978,7 @@ async fn account_settings_save_writes_config() {
     let path = dir.path().join("config.toml");
     let mut app = app();
     app.config_path = path.clone();
-    ctrl(&mut app, ',');
+    open_account_settings(&mut app);
     press(&mut app, KeyCode::Enter);
     ctrl(&mut app, 'u');
     for c in "Renamed account".chars() {
@@ -1724,6 +1995,10 @@ async fn account_settings_save_writes_config() {
             .expect("event channel closed");
         app.on_event(event);
     }
+    assert!(
+        matches!(app.overlay.as_ref(), Some(Overlay::Settings(_))),
+        "saving the account subsection returns to settings"
+    );
     assert_eq!(app.config.accounts[0].name, "Renamed account");
     assert_eq!(app.accounts[0].cfg.name, "Renamed account");
     let saved = std::fs::read_to_string(&path).unwrap();
@@ -1986,7 +2261,7 @@ async fn help_and_theme_picker_render() {
     assert!(text.contains("GLOBAL"), "{text}");
     press(&mut app, KeyCode::Char('G'));
     let text = render(&mut app, 120, 40);
-    assert!(text.contains("ACCOUNT WIZARD"), "{text}");
+    assert!(text.contains("ACCOUNT SETTINGS"), "{text}");
     assert!(text.contains("read state is session-only"), "{text}");
     press(&mut app, KeyCode::Esc);
     let original = app.theme.name.clone();

@@ -168,16 +168,21 @@ pub fn completions(input: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(&directory) else {
         return Vec::new();
     };
-    let mut paths: Vec<PathBuf> = entries
+    // Snapshot each entry's kind once: the directory can change while sorting,
+    // and a comparator that stats the filesystem is not a total order.
+    let mut entries: Vec<(bool, PathBuf)> = entries
         .filter_map(Result::ok)
         .filter(|entry| {
             let name = entry.file_name().to_string_lossy().to_lowercase();
             prefix.is_empty() || name.starts_with(&prefix)
         })
-        .map(|entry| entry.path())
+        .map(|entry| {
+            let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            (is_dir, entry.path())
+        })
         .collect();
-    paths.sort_by(|a, b| {
-        b.is_dir().cmp(&a.is_dir()).then_with(|| {
+    entries.sort_by(|(a_dir, a), (b_dir, b)| {
+        b_dir.cmp(a_dir).then_with(|| {
             a.file_name()
                 .map(|name| name.to_string_lossy().to_lowercase())
                 .cmp(
@@ -186,8 +191,11 @@ pub fn completions(input: &str) -> Vec<PathBuf> {
                 )
         })
     });
-    paths.truncate(100);
-    paths
+    entries
+        .into_iter()
+        .take(100)
+        .map(|(_, path)| path)
+        .collect()
 }
 
 pub fn render(

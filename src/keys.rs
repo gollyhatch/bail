@@ -9,7 +9,6 @@ pub enum Action {
     Refresh,
     FolderPalette,
     ThemePicker,
-    AccountWizard,
     MoveDown,
     MoveUp,
     First,
@@ -28,7 +27,7 @@ pub enum Action {
     SelectAll,
     FilterMessages,
     ServerSearch,
-    AccountSettings,
+    Settings,
     Reply,
     ReplyAll,
     Forward,
@@ -106,12 +105,11 @@ pub fn global_action(key: &KeyEvent) -> Option<Action> {
     // Many terminals drop the Control modifier for Ctrl+, and deliver a plain
     // comma. Accept both, plus Ctrl+< for layouts where Shift is involved.
     if ctrl(key, ',') || ctrl(key, '<') || matches!(key.code, KeyCode::Char(',') if plain(key)) {
-        return Some(Action::AccountSettings);
+        return Some(Action::Settings);
     }
     match key.code {
         KeyCode::Char('?') => Some(Action::Help),
-        KeyCode::Char('A') if plain(key) => Some(Action::AccountWizard),
-        KeyCode::Char('S') if plain(key) => Some(Action::AccountSettings),
+        KeyCode::Char('S') if plain(key) => Some(Action::Settings),
         _ => None,
     }
 }
@@ -371,16 +369,21 @@ mod tests {
         assert_eq!(global_action(&ctrl_key('t')), Some(Action::ThemePicker));
         assert_eq!(global_action(&ctrl_key('r')), Some(Action::Refresh));
         assert_eq!(global_action(&ctrl_key('c')), Some(Action::Quit));
-        assert_eq!(global_action(&ctrl_key(',')), Some(Action::AccountSettings));
+        assert_eq!(global_action(&ctrl_key(',')), Some(Action::Settings));
         assert_eq!(
             global_action(&key(KeyCode::Char(','))),
-            Some(Action::AccountSettings),
+            Some(Action::Settings),
             "terminals that drop Ctrl for Ctrl+, still open settings"
+        );
+        assert_eq!(
+            global_action(&key(KeyCode::Char('S'))),
+            Some(Action::Settings)
         );
         assert_eq!(global_action(&key(KeyCode::Char('?'))), Some(Action::Help));
         assert_eq!(
             global_action(&key(KeyCode::Char('A'))),
-            Some(Action::AccountWizard)
+            None,
+            "adding accounts moved to the settings screen"
         );
         assert_eq!(global_action(&key(KeyCode::Char('z'))), None);
     }
