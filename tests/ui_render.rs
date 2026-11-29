@@ -862,7 +862,7 @@ async fn compose_fields_support_readline_editing() {
         press(&mut app, KeyCode::Char(c));
     }
     ctrl(&mut app, 'a');
-    ctrl(&mut app, 'e');
+    press(&mut app, KeyCode::End);
     press(&mut app, KeyCode::Char('d'));
     assert_eq!(app.compose.as_ref().unwrap().to.value, "abcd");
 
@@ -1649,6 +1649,23 @@ async fn compose_esc_confirms_abort_only_after_body_changes() {
     ));
     press(&mut app, KeyCode::Char('y'));
     assert!(app.compose.is_none());
+}
+
+#[tokio::test]
+async fn compose_external_editor_shortcuts_are_received() {
+    for key in [
+        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('e'), KeyModifiers::ALT),
+        KeyEvent::new(KeyCode::F(4), KeyModifiers::NONE),
+    ] {
+        let mut app = app();
+        press(&mut app, KeyCode::Char('c'));
+        app.on_key(key);
+        assert!(
+            app.pending_external_edit,
+            "{key:?} must request the external editor"
+        );
+    }
 }
 
 #[tokio::test]

@@ -2815,7 +2815,10 @@ impl App {
         if compose.sending {
             return;
         }
-        if key.code == KeyCode::F(4) {
+        if (ctrl && key.code == KeyCode::Char('e'))
+            || (alt && key.code == KeyCode::Char('e'))
+            || key.code == KeyCode::F(4)
+        {
             self.pending_external_edit = true;
             return;
         }

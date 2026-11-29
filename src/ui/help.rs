@@ -100,7 +100,7 @@ const SECTIONS: &[Section] = &[
             ("Esc / q", "cancel compose when not editing"),
             ("Ctrl+Enter", "commit body"),
             ("Ctrl+S", "send message"),
-            ("Ctrl+E", "edit in external editor"),
+            ("Ctrl+E / Alt+E", "edit in external editor"),
             ("Ctrl+O", "attach file"),
             ("Ctrl+X", "remove attachment"),
             ("Ctrl+Q", "cancel compose (confirms only if body changed)"),

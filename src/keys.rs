@@ -215,7 +215,10 @@ pub enum ComposeField {
 }
 
 pub fn compose_action(key: &KeyEvent, field: ComposeField) -> Action {
-    if ctrl(key, 'e') {
+    if ctrl(key, 'e')
+        || (key.modifiers.contains(KeyModifiers::ALT) && ch(key) == Some('e'))
+        || key.code == KeyCode::F(4)
+    {
         return Action::ExternalEdit;
     }
     if ctrl(key, 's') {
