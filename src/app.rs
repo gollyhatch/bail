@@ -23,7 +23,7 @@ use crate::mail::{
 pub use crate::state::ToastKind;
 use crate::state::{
     AttachmentPickerState, ConfirmIntent, ConfirmState, DeletePlan, FilterPrompt, HelpState,
-    Overlay, PasswordPrompt, TextField, View,
+    Overlay, PasswordPrompt, SearchFocus, SearchHit, SearchState, TextField, View,
 };
 use crate::theme::AppTheme;
 use crate::ui;
@@ -91,6 +91,11 @@ pub enum AppEvent {
     UndoDone {
         restored: Vec<MessageKey>,
         errors: Vec<String>,
+    },
+    SearchDone {
+        account: AccountId,
+        folder: String,
+        result: Result<Vec<Envelope>, String>,
     },
     SendDone {
         account: AccountId,
@@ -673,6 +678,7 @@ impl App {
             Action::ToggleSelect => self.toggle_select(),
             Action::SelectAll => self.select_all(),
             Action::FilterMessages => self.open_filter_prompt(),
+            Action::ServerSearch => self.open_search(),
             Action::UnifiedInbox => {
                 self.selected_folder = None;
                 self.filter.clear();
@@ -905,6 +911,27 @@ impl App {
         }));
     }
 
+    /// Open the server-side search overlay for the folder in view.
+    fn open_search(&mut self) {
+        let (account, folder) = if let Some((account, folder)) = &self.selected_folder {
+            (*account, folder.clone())
+        } else if let Some(key) = self.selected_key() {
+            (key.account, key.folder)
+        } else {
+            (0, "INBOX".to_string())
+        };
+        self.overlay = Some(Overlay::Search(SearchState {
+            input: TextField::default(),
+            hits: Vec::new(),
+            selected: 0,
+            focus: SearchFocus::Input,
+            running: false,
+            error: None,
+            account,
+            folder,
+        }));
+    }
+
     fn open_folder(&mut self, account: AccountId, folder: String) {
         if self.accounts.get(account).is_none() {
             return;
@@ -1117,6 +1144,42 @@ impl App {
                     );
                 }
                 self.refresh_all();
+            }
+            AppEvent::SearchDone {
+                account,
+                folder,
+                result,
+            } => {
+                if let Some(Overlay::Search(state)) = self.overlay.as_mut()
+                    && state.account == account
+                    && state.folder == folder
+                {
+                    state.running = false;
+                    match result {
+                        Ok(envelopes) => {
+                            state.hits = envelopes
+                                .into_iter()
+                                .map(|envelope| SearchHit {
+                                    key: MessageKey {
+                                        account,
+                                        folder: folder.clone(),
+                                        uid: envelope.uid,
+                                    },
+                                    subject: envelope.subject.clone(),
+                                    sender: envelope.sender(),
+                                    date: envelope.display_date(),
+                                })
+                                .collect();
+                            state.selected = 0;
+                            state.error = None;
+                        }
+                        Err(error) => {
+                            state.hits.clear();
+                            state.selected = 0;
+                            state.error = Some(error);
+                        }
+                    }
+                }
             }
             AppEvent::SendDone {
                 account,
@@ -1568,6 +1631,79 @@ impl App {
                     self.overlay = Some(Overlay::Filter(state));
                 }
             },
+            Overlay::Search(mut state) => {
+                if state.focus == SearchFocus::Input {
+                    if matches!(key.code, KeyCode::Tab | KeyCode::Down) && !state.hits.is_empty() {
+                        state.focus = SearchFocus::Results;
+                        self.overlay = Some(Overlay::Search(state));
+                        return;
+                    }
+                    match keys::text_prompt_action(&key) {
+                        Action::Confirm => {
+                            let query = state.input.value.trim().to_string();
+                            if !query.is_empty() {
+                                match self.accounts.get(state.account) {
+                                    Some(runtime) => {
+                                        let mail = runtime.mail.clone();
+                                        state.running = true;
+                                        state.error = None;
+                                        accounts::spawn_search(
+                                            &self.events_tx,
+                                            state.account,
+                                            state.folder.clone(),
+                                            mail,
+                                            query,
+                                            self.config.page_size,
+                                        );
+                                    }
+                                    None => {
+                                        state.running = false;
+                                        state.error = Some("account unavailable".to_string());
+                                    }
+                                }
+                            }
+                            self.overlay = Some(Overlay::Search(state));
+                        }
+                        Action::CancelOverlay => {}
+                        action => {
+                            ui::compose::edit_field(&mut state.input, action);
+                            self.overlay = Some(Overlay::Search(state));
+                        }
+                    }
+                    return;
+                }
+                match key.code {
+                    KeyCode::Esc => {}
+                    KeyCode::Tab => {
+                        state.focus = SearchFocus::Input;
+                        self.overlay = Some(Overlay::Search(state));
+                    }
+                    KeyCode::Char('j') | KeyCode::Down => {
+                        if !state.hits.is_empty() {
+                            state.selected = (state.selected + 1).min(state.hits.len() - 1);
+                        }
+                        self.overlay = Some(Overlay::Search(state));
+                    }
+                    KeyCode::Char('k') | KeyCode::Up => {
+                        state.selected = state.selected.saturating_sub(1);
+                        self.overlay = Some(Overlay::Search(state));
+                    }
+                    KeyCode::Enter => {
+                        if let Some(hit) = state.hits.get(state.selected).cloned() {
+                            self.open_message(hit.key);
+                        } else {
+                            self.overlay = Some(Overlay::Search(state));
+                        }
+                    }
+                    _ => {
+                        if let Action::Input(c) = keys::text_prompt_action(&key) {
+                            state.focus = SearchFocus::Input;
+                            state.input.insert(c);
+                        }
+                        self.overlay = Some(Overlay::Search(state));
+                    }
+                }
+            }
             Overlay::Confirm(state) => match keys::confirm_action(&key) {
                 Action::Confirm => self.execute_confirm(state.intent),
                 Action::CancelOverlay => {}

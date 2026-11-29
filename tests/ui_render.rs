@@ -70,6 +70,21 @@ impl MailAccount for MockAccount {
         Ok(())
     }
 
+    async fn search(
+        &self,
+        _folder: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Envelope>, MailError> {
+        Ok(self
+            .inbox
+            .iter()
+            .filter(|envelope| envelope.subject.contains(query))
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
     async fn append(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
         if let Some(appends) = &self.appends {
             appends
@@ -671,6 +686,63 @@ async fn folder_palette_preselects_active_folder() {
         }
         other => panic!("expected folder palette, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn server_search_overlay_opens_result() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('F'));
+    assert!(matches!(
+        app.overlay.as_ref(),
+        Some(bail::state::Overlay::Search(_))
+    ));
+    for c in "seeded".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let ready = matches!(
+            app.overlay.as_ref(),
+            Some(bail::state::Overlay::Search(state)) if !state.hits.is_empty() || state.error.is_some()
+        );
+        if ready {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let event = tokio::time::timeout(remaining, app.events_rx.recv())
+            .await
+            .expect("search timed out")
+            .expect("event channel closed");
+        app.on_event(event);
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Search"), "{text}");
+    assert!(text.contains("Second seeded subject"), "{text}");
+    press(&mut app, KeyCode::Tab);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(
+        app.view,
+        View::Reader(bail::mail::MessageKey {
+            account: 0,
+            folder: "INBOX".to_string(),
+            uid: 2,
+        })
+    );
+}
+
+#[tokio::test]
+async fn local_filter_still_works() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('/'));
+    for c in "first".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(app.filter, "first");
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("First seeded subject"), "{text}");
+    assert!(!text.contains("Second seeded subject"), "{text}");
 }
 
 #[tokio::test]

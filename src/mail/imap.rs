@@ -361,16 +361,9 @@ impl ImapAccount {
         };
         let mut envelopes = Vec::new();
         for fetch in fetched {
-            let Some(uid) = fetch.uid else { continue };
-            let Some(header) = fetch.header() else {
-                continue;
-            };
-            let flags = flags_from(fetch.flags());
-            let date = fetch.internal_date().map(|d| d.with_timezone(&Utc));
-            let mut envelope = mime::parse_headers(header, date);
-            envelope.uid = uid;
-            envelope.flags = flags;
-            envelopes.push(envelope);
+            if let Some(envelope) = envelope_from_fetch(fetch) {
+                envelopes.push(envelope);
+            }
         }
         Ok(envelopes)
     }
@@ -407,6 +400,61 @@ impl ImapAccount {
         parsed.envelope.uid = uid;
         parsed.envelope.flags = flags;
         Ok(parsed)
+    }
+
+    async fn do_search(
+        &self,
+        state: &mut ImapState,
+        folder: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Envelope>, MailError> {
+        self.ensure_connected(state).await?;
+        Self::select(state, folder).await?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        // Newest first, then fetch the surviving UIDs in one ascending command.
+        let mut uids: Vec<u32> = {
+            let session = state
+                .session
+                .as_mut()
+                .ok_or_else(|| MailError::Io("not connected".to_string()))?;
+            session
+                .uid_search(search_criteria(query))
+                .await
+                .map_err(map_error)?
+                .into_iter()
+                .collect()
+        };
+        uids.sort_unstable_by(|a, b| b.cmp(a));
+        uids.truncate(limit);
+        uids.sort_unstable();
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let set = uids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let fetched: Vec<Fetch> = {
+            let session = state
+                .session
+                .as_mut()
+                .ok_or_else(|| MailError::Io("not connected".to_string()))?;
+            let stream = session
+                .uid_fetch(set, "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])")
+                .await
+                .map_err(map_error)?;
+            stream.try_collect().await.map_err(map_error)?
+        };
+        let mut envelopes: Vec<Envelope> = fetched
+            .into_iter()
+            .filter_map(envelope_from_fetch)
+            .collect();
+        envelopes.reverse();
+        Ok(envelopes)
     }
 
     async fn do_store(
@@ -566,6 +614,23 @@ impl ImapAccount {
     }
 }
 
+/// IMAP search expression matching `query` anywhere in the message text.
+pub fn search_criteria(query: &str) -> String {
+    let escaped = query.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("TEXT \"{escaped}\"")
+}
+
+fn envelope_from_fetch(fetch: Fetch) -> Option<Envelope> {
+    let uid = fetch.uid?;
+    let header = fetch.header()?;
+    let flags = flags_from(fetch.flags());
+    let date = fetch.internal_date().map(|d| d.with_timezone(&Utc));
+    let mut envelope = mime::parse_headers(header, date);
+    envelope.uid = uid;
+    envelope.flags = flags;
+    Some(envelope)
+}
+
 fn flags_from<'a>(flags: impl Iterator<Item = ImapFlag<'a>>) -> super::Flags {
     let mut out = super::Flags::default();
     for flag in flags {
@@ -639,6 +704,18 @@ impl MailAccount for ImapAccount {
         result
     }
 
+    async fn search(
+        &self,
+        folder: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Envelope>, MailError> {
+        let mut state = self.state.lock().await;
+        let result = self.do_search(&mut state, folder, query, limit).await;
+        Self::invalidate_if_dead(&mut state, &result);
+        result
+    }
+
     async fn append(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
         let mut state = self.state.lock().await;
         let result = self.do_append(&mut state, folder, "(\\Seen)", raw).await;
@@ -682,5 +759,11 @@ mod tests {
         let err = map_error(async_imap::error::Error::ConnectionLost);
         assert!(matches!(err, MailError::Io(_)));
         assert!(!err.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn escapes_search_text() {
+        assert_eq!(search_criteria("plain"), "TEXT \"plain\"");
+        assert_eq!(search_criteria("a\"b\\c"), "TEXT \"a\\\"b\\\\c\"");
     }
 }

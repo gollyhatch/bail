@@ -8,6 +8,7 @@ pub mod link_picker;
 pub mod message_list;
 pub mod modal;
 pub mod reader;
+pub mod search;
 pub mod settings;
 pub mod theme_picker;
 pub mod wizard;
@@ -255,10 +256,10 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
     let styles = &app.theme.styles;
     let hints = match &app.view {
         View::List => {
-            "j/k · Space select · Enter read · c compose · D/e/s/u/M act · / filter · z undo · Ctrl+K folders · ? help"
+            "j/k · Space select · Enter read · c compose · D/e/s/u/M act · / filter · z undo · F search · Ctrl+K folders · ? help"
         }
         View::Reader(_) => {
-            "j/k scroll · Space/b page · i images · a attach · L links · U unsubscribe · r/R/f reply · D/e/s/u/M act · c compose · z undo · q/h back · ? help"
+            "j/k scroll · Space/b page · i images · a attach · L links · U unsubscribe · r/R/f reply · D/e/s/u/M act · c compose · z undo · F search · q/h back · ? help"
         }
     };
     let mut spans = Vec::new();
@@ -344,6 +345,7 @@ fn render_overlay(app: &mut App, frame: &mut Frame, area: Rect) {
     match &app.overlay {
         Some(Overlay::Help(_)) => {}
         Some(Overlay::Filter(state)) => modal::render_filter_prompt(state, frame, area, &styles),
+        Some(Overlay::Search(state)) => search::render(state, frame, area, &styles),
         Some(Overlay::AccountSettings(_)) => {}
         Some(Overlay::Confirm(state)) => modal::render_confirm(state, frame, area, &styles),
         Some(Overlay::Password(state)) => {

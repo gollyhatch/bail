@@ -327,6 +327,18 @@ pub trait MailAccount: Send + Sync {
     ) -> Result<(), MailError>;
     async fn move_message(&self, folder: &str, uid: u32, dest: &str) -> Result<(), MailError>;
     async fn delete_permanently(&self, folder: &str, uid: u32) -> Result<(), MailError>;
+    /// Server-side search within one folder, newest matches first.
+    async fn search(
+        &self,
+        folder: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Envelope>, MailError> {
+        let _ = (folder, query, limit);
+        Err(MailError::Unsupported(
+            "searching is not supported".to_string(),
+        ))
+    }
     async fn append(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
         let _ = (folder, raw);
         Err(MailError::Unsupported(

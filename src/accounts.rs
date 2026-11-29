@@ -287,6 +287,29 @@ pub fn spawn_draft_append(
     });
 }
 
+/// Search a folder on the server; the overlay owns the results.
+pub fn spawn_search(
+    tx: &UnboundedSender<AppEvent>,
+    account: AccountId,
+    folder: String,
+    mail: Arc<dyn MailAccount>,
+    query: String,
+    limit: usize,
+) {
+    let tx = tx.clone();
+    tokio::spawn(async move {
+        let result = mail
+            .search(&folder, &query, limit)
+            .await
+            .map_err(|error| error.to_string());
+        let _ = tx.send(AppEvent::SearchDone {
+            account,
+            folder,
+            result,
+        });
+    });
+}
+
 /// Move a previously moved batch back, grouped by destination folder.
 pub fn spawn_undo(
     tx: &UnboundedSender<AppEvent>,

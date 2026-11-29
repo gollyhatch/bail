@@ -546,6 +546,31 @@ async fn watch_rescans_inbox_after_idle_activity() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn imap_search_returns_newest_first() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(serve(listener, commands.clone(), true));
+
+    let mut account_cfg = config();
+    account_cfg.incoming.port = port;
+    let account = ImapAccount::new(
+        0,
+        account_cfg.incoming.clone(),
+        "secret".to_string(),
+        FolderOverrides::from_account(&account_cfg),
+    );
+    let hits = account.search("INBOX", "seeded", 10).await.unwrap();
+    let uids: Vec<u32> = hits.iter().map(|envelope| envelope.uid).collect();
+    assert_eq!(uids, [2, 1], "newest match first");
+    assert!(hits[0].subject.contains("Second seeded subject"));
+    account.logout().await;
+
+    let joined = commands.lock().unwrap().join("\n");
+    assert!(joined.contains("UID SEARCH TEXT \"seeded\""), "{joined}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn undo_moves_message_back() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

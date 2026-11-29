@@ -59,6 +59,33 @@ pub struct AttachmentPickerState {
     pub selected: usize,
 }
 
+/// One server-side search result row.
+#[derive(Clone, Debug)]
+pub struct SearchHit {
+    pub key: MessageKey,
+    pub subject: String,
+    pub sender: String,
+    pub date: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchFocus {
+    Input,
+    Results,
+}
+
+#[derive(Clone, Debug)]
+pub struct SearchState {
+    pub input: TextField,
+    pub hits: Vec<SearchHit>,
+    pub selected: usize,
+    pub focus: SearchFocus,
+    pub running: bool,
+    pub error: Option<String>,
+    pub account: usize,
+    pub folder: String,
+}
+
 #[derive(Debug)]
 pub enum Overlay {
     FolderPalette(crate::ui::folder_palette::FolderPaletteState),
@@ -67,6 +94,7 @@ pub enum Overlay {
     Wizard(crate::ui::wizard::WizardState),
     Help(HelpState),
     Filter(FilterPrompt),
+    Search(SearchState),
     AccountSettings(crate::ui::settings::AccountSettingsState),
     Confirm(ConfirmState),
     Password(PasswordPrompt),
