@@ -78,6 +78,24 @@ pub trait Notifier: Send + Sync {
     async fn notify(&self, account: &AccountConfig, envelope: &Envelope) -> Result<(), String>;
 }
 
+/// True when desktop notifications are switched off for this process.
+///
+/// `BAIL_NO_NOTIFY=1` keeps the stdout output (useful for scripts, tests and
+/// `watch --daemon` under a compositor without a notification daemon).
+pub fn notifications_disabled() -> bool {
+    notify_off(std::env::var("BAIL_NO_NOTIFY").ok().as_deref())
+}
+
+fn notify_off(value: Option<&str>) -> bool {
+    match value {
+        Some(value) => {
+            let value = value.trim();
+            !value.is_empty() && value != "0"
+        }
+        None => false,
+    }
+}
+
 /// Prints new mail and raises a desktop notification.
 pub struct DesktopNotifier;
 
@@ -92,6 +110,9 @@ impl Notifier for DesktopNotifier {
             envelope.sender(),
             account.name
         );
+        if notifications_disabled() {
+            return Ok(());
+        }
         tokio::task::spawn_blocking(move || {
             notify_rust::Notification::new()
                 .appname("bail")
@@ -147,6 +168,9 @@ impl Notifier for WatchNotifier {
             envelope.sender(),
             account.name
         );
+        if notifications_disabled() {
+            return Ok(());
+        }
         let uid = envelope.uid;
         let folder = "INBOX".to_string();
         let mail = self.mail.clone();
@@ -753,5 +777,15 @@ mod tests {
             2,
             "dismissals do not touch the mailbox"
         );
+    }
+
+    #[test]
+    fn notify_opt_out_reads_like_a_switch() {
+        assert!(!notify_off(None));
+        assert!(!notify_off(Some("")));
+        assert!(!notify_off(Some("  ")));
+        assert!(!notify_off(Some("0")));
+        assert!(notify_off(Some("1")));
+        assert!(notify_off(Some("yes")));
     }
 }

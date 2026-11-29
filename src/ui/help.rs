@@ -187,6 +187,10 @@ const SECTIONS: &[Section] = &[
         entries: &[
             ("POP3", "read state is session-only"),
             ("images", "config option shows images at startup"),
+            (
+                "BAIL_NO_NOTIFY=1",
+                "skip desktop notifications from check and watch",
+            ),
         ],
     },
 ];

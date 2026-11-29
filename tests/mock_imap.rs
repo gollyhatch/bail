@@ -651,6 +651,7 @@ username = "me@example.com"
         .arg("check")
         .env("XDG_CACHE_HOME", dir.path().join("cache"))
         .env("XDG_STATE_HOME", dir.path().join("state"))
+        .env("BAIL_NO_NOTIFY", "1")
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -703,6 +704,7 @@ username = "me@example.com"
         .arg("watch")
         .env("XDG_CACHE_HOME", dir.path().join("cache"))
         .env("XDG_STATE_HOME", dir.path().join("state"))
+        .env("BAIL_NO_NOTIFY", "1")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
