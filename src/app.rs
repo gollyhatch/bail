@@ -95,6 +95,10 @@ pub enum AppEvent {
         account: AccountId,
         result: Result<(), String>,
     },
+    DraftSaved {
+        account: AccountId,
+        result: Result<(), String>,
+    },
     IdleActivity {
         account: AccountId,
     },
@@ -614,13 +618,7 @@ impl App {
     fn handle_action(&mut self, action: Action) {
         match action {
             Action::None => {}
-            Action::Quit => {
-                if self.compose.is_some() {
-                    self.open_confirm(ConfirmIntent::Quit);
-                } else {
-                    self.quit = true;
-                }
-            }
+            Action::Quit => self.quit = true,
             Action::Back => {
                 if matches!(self.view, View::Reader(_)) {
                     self.back_to_list();
@@ -1164,6 +1162,15 @@ impl App {
                     );
                 }
             }
+            AppEvent::DraftSaved { account, result } => {
+                let _ = account;
+                match result {
+                    Ok(()) => self.toast(ToastKind::Success, "Draft saved"),
+                    Err(error) => {
+                        self.toast(ToastKind::Error, format!("could not save draft: {error}"))
+                    }
+                }
+            }
             AppEvent::DiscoveryDone {
                 wizard_id,
                 candidates,
@@ -1302,8 +1309,6 @@ impl App {
                     "Permanently delete the selected messages? This cannot be undone."
                 }
             }
-            ConfirmIntent::DiscardCompose => "Discard this message?",
-            ConfirmIntent::Quit => "Discard unsent message and quit?",
         };
         self.overlay = Some(Overlay::Confirm(ConfirmState {
             prompt: prompt.to_string(),
@@ -1749,11 +1754,6 @@ impl App {
                 }
                 self.bulk.clear();
             }
-            ConfirmIntent::DiscardCompose => {
-                self.compose = None;
-                self.view = View::List;
-            }
-            ConfirmIntent::Quit => self.quit = true,
         }
     }
 
@@ -2748,12 +2748,51 @@ impl App {
         if compose.sending {
             return;
         }
-        if compose.body_has_changes() {
-            self.open_confirm(ConfirmIntent::DiscardCompose);
-        } else {
+        if !compose.body_has_changes() {
             self.compose = None;
             self.view = View::List;
+            return;
         }
+        let Some(runtime) = self.accounts.get(compose.account) else {
+            self.toast(ToastKind::Error, "cannot save draft: account unavailable");
+            return;
+        };
+        if runtime.cfg.is_pop3() {
+            self.toast(
+                ToastKind::Warning,
+                "POP3 does not support saving drafts; message kept",
+            );
+            return;
+        }
+        let folder = crate::mail::find_kind(&runtime.folders, FolderKind::Drafts)
+            .map(|folder| folder.raw_name.clone())
+            .or_else(|| runtime.cfg.drafts_folder.clone());
+        let Some(folder) = folder else {
+            self.toast(
+                ToastKind::Warning,
+                "No Drafts folder found; set drafts_folder in config",
+            );
+            return;
+        };
+        let identities = Config::effective_identities(&runtime.cfg);
+        let Some(identity) = identities.get(compose.identity_idx).cloned() else {
+            self.toast(ToastKind::Error, "no sender identity configured");
+            return;
+        };
+        let draft = compose.draft_message(identity);
+        let raw = match crate::mail::smtp::build_draft_message(&draft) {
+            Ok(raw) => raw,
+            Err(error) => {
+                self.toast(ToastKind::Error, format!("cannot save draft: {error}"));
+                return;
+            }
+        };
+        let mail = runtime.mail.clone();
+        let account = compose.account;
+        self.compose = None;
+        self.view = View::List;
+        accounts::spawn_draft_append(&self.events_tx, account, mail, folder, raw);
+        self.toast(ToastKind::Info, "saving draft…");
     }
 
     fn compose_new(&mut self) {

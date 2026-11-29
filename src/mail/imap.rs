@@ -544,6 +544,7 @@ impl ImapAccount {
         &self,
         state: &mut ImapState,
         folder: &str,
+        flags: &str,
         raw: &[u8],
     ) -> Result<(), MailError> {
         self.ensure_connected(state).await?;
@@ -552,7 +553,7 @@ impl ImapAccount {
             .as_mut()
             .ok_or_else(|| MailError::Io("not connected".to_string()))?;
         session
-            .append(folder, Some("(\\Seen)"), None, raw)
+            .append(folder, Some(flags), None, raw)
             .await
             .map_err(map_error)
     }
@@ -642,7 +643,14 @@ impl MailAccount for ImapAccount {
 
     async fn append(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
         let mut state = self.state.lock().await;
-        let result = self.do_append(&mut state, folder, raw).await;
+        let result = self.do_append(&mut state, folder, "(\\Seen)", raw).await;
+        Self::invalidate_if_dead(&mut state, &result);
+        result
+    }
+
+    async fn append_draft(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
+        let mut state = self.state.lock().await;
+        let result = self.do_append(&mut state, folder, "(\\Draft)", raw).await;
         Self::invalidate_if_dead(&mut state, &result);
         result
     }

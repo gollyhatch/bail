@@ -21,6 +21,7 @@ struct MockAccount {
     folders: Vec<Folder>,
     inbox: Vec<Envelope>,
     bodies: Vec<(u32, ParsedMessage)>,
+    appends: Option<Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>>,
 }
 
 #[async_trait]
@@ -67,8 +68,18 @@ impl MailAccount for MockAccount {
         Ok(())
     }
 
-    async fn append(&self, _folder: &str, _raw: &[u8]) -> Result<(), MailError> {
+    async fn append(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
+        if let Some(appends) = &self.appends {
+            appends
+                .lock()
+                .unwrap()
+                .push((folder.to_string(), raw.to_vec()));
+        }
         Ok(())
+    }
+
+    async fn append_draft(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
+        self.append(folder, raw).await
     }
 }
 
@@ -183,6 +194,10 @@ fn png_attachment() -> Vec<u8> {
 }
 
 fn app() -> App {
+    app_with_appends(None)
+}
+
+fn app_with_appends(appends: Option<Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>>) -> App {
     let cfg = account_config();
     let account = AccountRuntime {
         cfg: cfg.clone(),
@@ -201,6 +216,7 @@ fn app() -> App {
                 envelope(1, "First seeded subject", true),
             ],
             bodies: vec![(2, parsed(2, "Second seeded subject"))],
+            appends,
         }),
         status: bail::accounts::AccountStatus::Ready,
         folders: vec![
@@ -1555,11 +1571,17 @@ async fn compose_ctrl_c_in_insert_mode_only_leaves_insert() {
         "Ctrl+C exits insert mode"
     );
 
-    // Outside insert mode it keeps the existing discard behavior.
+    // Outside insert mode it leaves compose and saves the edited body as a draft.
     ctrl(&mut app, 'c');
+    assert!(app.compose.is_none());
+    assert!(app.overlay.is_none(), "no discard confirmation");
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), app.events_rx.recv())
+        .await
+        .expect("draft append event")
+        .expect("event channel");
     assert!(matches!(
-        app.overlay.as_ref(),
-        Some(bail::state::Overlay::Confirm(_))
+        event,
+        bail::app::AppEvent::DraftSaved { result: Ok(()), .. }
     ));
 }
 
@@ -1598,7 +1620,7 @@ async fn compose_ctrl_q_discards_immediately() {
 }
 
 #[tokio::test]
-async fn compose_ctrl_c_confirms_only_after_body_changes() {
+async fn compose_ctrl_c_saves_body_changes_as_draft() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
     press(&mut app, KeyCode::Char('G'));
@@ -1608,17 +1630,16 @@ async fn compose_ctrl_c_confirms_only_after_body_changes() {
     }
     app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
     ctrl(&mut app, 'c');
+    assert!(app.compose.is_none(), "compose closes after saving");
+    assert!(app.overlay.is_none(), "no discard confirmation");
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), app.events_rx.recv())
+        .await
+        .expect("draft append event")
+        .expect("event channel");
     assert!(matches!(
-        app.overlay.as_ref(),
-        Some(bail::state::Overlay::Confirm(_))
+        event,
+        bail::app::AppEvent::DraftSaved { result: Ok(()), .. }
     ));
-    press(&mut app, KeyCode::Char('n'));
-    assert!(app.compose.is_some(), "cancelling keeps the draft");
-    assert!(app.overlay.is_none());
-
-    ctrl(&mut app, 'c');
-    press(&mut app, KeyCode::Char('y'));
-    assert!(app.compose.is_none());
 }
 
 #[tokio::test]
@@ -1634,7 +1655,7 @@ async fn compose_esc_and_q_abort_when_body_is_unchanged() {
 }
 
 #[tokio::test]
-async fn compose_esc_confirms_abort_only_after_body_changes() {
+async fn compose_esc_saves_body_changes_as_draft() {
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
     press(&mut app, KeyCode::Char('G'));
@@ -1644,19 +1665,45 @@ async fn compose_esc_confirms_abort_only_after_body_changes() {
     }
     app.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
     press(&mut app, KeyCode::Esc);
+    assert!(app.compose.is_none(), "compose closes after saving");
+    assert!(app.overlay.is_none(), "no discard confirmation");
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), app.events_rx.recv())
+        .await
+        .expect("draft append event")
+        .expect("event channel");
     assert!(matches!(
-        app.overlay.as_ref(),
-        Some(bail::state::Overlay::Confirm(_))
+        event,
+        bail::app::AppEvent::DraftSaved { result: Ok(()), .. }
     ));
-    press(&mut app, KeyCode::Char('n'));
-    assert!(app.compose.is_some());
-    press(&mut app, KeyCode::Char('q'));
-    assert!(matches!(
-        app.overlay.as_ref(),
-        Some(bail::state::Overlay::Confirm(_))
-    ));
-    press(&mut app, KeyCode::Char('y'));
+}
+
+#[tokio::test]
+async fn compose_body_edits_are_appended_to_drafts() {
+    let appends = Arc::new(std::sync::Mutex::new(Vec::<(String, Vec<u8>)>::new()));
+    let mut app = app_with_appends(Some(appends.clone()));
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('G'));
+    press(&mut app, KeyCode::Enter);
+    for c in "draft body".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    // Leave body editing; a second Esc leaves compose and saves the draft.
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
     assert!(app.compose.is_none());
+    let event = tokio::time::timeout(std::time::Duration::from_secs(1), app.events_rx.recv())
+        .await
+        .expect("draft append event")
+        .expect("event channel");
+    assert!(matches!(
+        event,
+        bail::app::AppEvent::DraftSaved { result: Ok(()), .. }
+    ));
+    let appends = appends.lock().unwrap();
+    assert_eq!(appends.len(), 1);
+    assert_eq!(appends[0].0, "Drafts");
+    let raw = String::from_utf8_lossy(&appends[0].1);
+    assert!(raw.contains("draft body"), "{raw}");
 }
 
 #[tokio::test]

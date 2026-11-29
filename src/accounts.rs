@@ -266,3 +266,20 @@ pub fn spawn_append(
         let _ = tx.send(AppEvent::AppendDone { account, result });
     });
 }
+
+pub fn spawn_draft_append(
+    tx: &UnboundedSender<AppEvent>,
+    account: AccountId,
+    mail: Arc<dyn MailAccount>,
+    folder: String,
+    raw: Vec<u8>,
+) {
+    let tx = tx.clone();
+    tokio::spawn(async move {
+        let result = mail
+            .append_draft(&folder, &raw)
+            .await
+            .map_err(|e| e.to_string());
+        let _ = tx.send(AppEvent::DraftSaved { account, result });
+    });
+}

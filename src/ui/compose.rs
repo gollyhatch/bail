@@ -219,6 +219,20 @@ impl ComposeState {
         self.field_mut(self.focus)
     }
 
+    pub fn draft_message(&self, identity: Identity) -> OutgoingMessage {
+        OutgoingMessage {
+            identity,
+            to: crate::state::split_recipients(&self.to.value),
+            cc: crate::state::split_recipients(&self.cc.value),
+            bcc: crate::state::split_recipients(&self.bcc.value),
+            subject: self.subject.value.clone(),
+            body: self.body_text(),
+            attachments: self.attachments.clone(),
+            in_reply_to: self.in_reply_to.clone(),
+            references: self.references.clone(),
+        }
+    }
+
     pub fn outgoing(&self, identity: Identity) -> Result<OutgoingMessage, (ComposeField, String)> {
         let to = crate::state::split_recipients(&self.to.value);
         let cc = crate::state::split_recipients(&self.cc.value);

@@ -25,8 +25,6 @@ pub enum DeletePlan {
 pub enum ConfirmIntent {
     DeletePermanently(MessageKey),
     BulkDelete(Vec<(MessageKey, DeletePlan)>),
-    DiscardCompose,
-    Quit,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -71,6 +71,20 @@ fn email_domain(address: &str) -> String {
 }
 
 pub fn build_message(msg: &OutgoingMessage) -> Result<Message, MailError> {
+    build_message_with_bcc(msg, false, false)
+}
+
+pub fn build_draft_message(msg: &OutgoingMessage) -> Result<Vec<u8>, MailError> {
+    let needs_placeholder = msg.to.is_empty() && msg.cc.is_empty() && msg.bcc.is_empty();
+    let message = build_message_with_bcc(msg, !needs_placeholder, needs_placeholder)?;
+    Ok(message.formatted())
+}
+
+fn build_message_with_bcc(
+    msg: &OutgoingMessage,
+    keep_bcc: bool,
+    placeholder_recipient: bool,
+) -> Result<Message, MailError> {
     let from_email = parse_address("sender", &msg.identity.email)?;
     let from = LettreMailbox::new(Some(msg.identity.name.clone()), from_email);
     let mut builder = Message::builder()
@@ -82,6 +96,14 @@ pub fn build_message(msg: &OutgoingMessage) -> Result<Message, MailError> {
             uuid::Uuid::new_v4(),
             email_domain(&msg.identity.email)
         )));
+    if keep_bcc {
+        builder = builder.keep_bcc();
+    }
+    if placeholder_recipient {
+        // Lettre requires an envelope recipient even for a raw draft. This Bcc
+        // is not kept in the formatted message (keep_bcc is false here).
+        builder = builder.bcc(parse_mailbox("draft", "bail-draft@localhost")?);
+    }
     for recipient in &msg.to {
         builder = builder.to(parse_mailbox("recipient", recipient)?);
     }
@@ -212,6 +234,13 @@ mod tests {
         let text = String::from_utf8_lossy(&raw);
         assert!(text.contains("multipart/mixed"));
         assert!(text.contains("note.txt"));
+    }
+
+    #[test]
+    fn draft_keeps_bcc_header() {
+        let raw = build_draft_message(&sample(Vec::new())).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.to_lowercase().contains("\nbcc:"));
     }
 
     #[test]

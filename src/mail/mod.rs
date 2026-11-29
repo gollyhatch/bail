@@ -289,7 +289,16 @@ pub trait MailAccount: Send + Sync {
     ) -> Result<(), MailError>;
     async fn move_message(&self, folder: &str, uid: u32, dest: &str) -> Result<(), MailError>;
     async fn delete_permanently(&self, folder: &str, uid: u32) -> Result<(), MailError>;
-    async fn append(&self, folder: &str, raw: &[u8]) -> Result<(), MailError>;
+    async fn append(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
+        let _ = (folder, raw);
+        Err(MailError::Unsupported(
+            "appending messages is not supported".to_string(),
+        ))
+    }
+
+    async fn append_draft(&self, folder: &str, raw: &[u8]) -> Result<(), MailError> {
+        self.append(folder, raw).await
+    }
 
     /// Best-effort logout for connection-oriented backends.
     async fn logout(&self) {}
