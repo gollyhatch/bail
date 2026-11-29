@@ -268,15 +268,20 @@ impl AccountSettingsState {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('q') => return SettingsAction::Cancel,
                 KeyCode::Char('j') | KeyCode::Down if self.field() == SettingsField::Identities => {
-                    if !self.identities.is_empty() {
-                        self.identity_sel = (self.identity_sel + 1) % self.identities.len();
+                    if self.identity_sel + 1 < self.identities.len() {
+                        self.identity_sel += 1;
+                    } else {
+                        // Past the last identity, continue to the next field.
+                        self.next_field();
                     }
                     return SettingsAction::None;
                 }
                 KeyCode::Char('k') | KeyCode::Up if self.field() == SettingsField::Identities => {
-                    if !self.identities.is_empty() {
-                        self.identity_sel =
-                            (self.identity_sel + self.identities.len() - 1) % self.identities.len();
+                    if self.identity_sel > 0 {
+                        self.identity_sel -= 1;
+                    } else {
+                        // Before the first identity, continue to the previous field.
+                        self.prev_field();
                     }
                     return SettingsAction::None;
                 }
@@ -956,7 +961,7 @@ pub fn render(state: &mut AccountSettingsState, frame: &mut Frame, area: Rect, s
             _ => "Enter commit · Esc revert",
         }
     } else if state.field() == SettingsField::Identities {
-        "j/k identity · d default · h/l field · Enter edit · Insert add · Del remove · Esc/q close"
+        "j/k identity, moves on at the ends · d default · h/l field · Enter edit · Insert add · Del remove · Esc/q close"
     } else {
         "j/k field · g/G first/last · Enter edit · Ctrl+S save · Esc/q close · Insert identity"
     };

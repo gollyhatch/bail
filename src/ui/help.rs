@@ -168,7 +168,7 @@ const SECTIONS: &[Section] = &[
         entries: &[
             (
                 "j / k",
-                "next / previous field; choose identity on the Identities row",
+                "next / previous field; on the Identities row it selects identities and moves on at the ends",
             ),
             ("h / l", "previous / next field"),
             ("g / G", "first / last field"),

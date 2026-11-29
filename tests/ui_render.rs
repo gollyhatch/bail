@@ -1741,13 +1741,14 @@ async fn account_settings_navigates_identities_and_sets_default() {
         panic!("settings closed");
     }
 
-    press(&mut app, KeyCode::Char('j'));
-    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
-        assert_eq!(state.identity_sel, 0, "j selects the previous identity");
-    }
     press(&mut app, KeyCode::Char('k'));
     if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
-        assert_eq!(state.identity_sel, 1, "k selects the next identity");
+        assert_eq!(state.identity_sel, 0, "k selects the previous identity");
+        assert_eq!(state.field(), SettingsField::Identities);
+    }
+    press(&mut app, KeyCode::Char('j'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identity_sel, 1, "j selects the next identity");
     }
 
     press(&mut app, KeyCode::Char('d'));
@@ -1789,7 +1790,7 @@ async fn account_settings_navigates_identities_and_sets_default() {
     if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
         assert_eq!(state.field(), SettingsField::Identities);
     }
-    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('k'));
     press(&mut app, KeyCode::Enter);
     ctrl(&mut app, 'u');
     for c in "First Person".chars() {
@@ -1863,6 +1864,46 @@ async fn account_settings_identity_fields_are_editable() {
     if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
         assert_eq!(state.identities[0].name.value, "Renamed Person");
         assert!(!state.editing);
+    }
+}
+
+#[tokio::test]
+async fn account_settings_identity_list_moves_on_at_the_ends() {
+    use bail::state::Overlay;
+    use bail::ui::account_settings::SettingsField;
+
+    let mut app = app();
+    open_account_settings(&mut app);
+    press(&mut app, KeyCode::Insert);
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.field(), SettingsField::Identities);
+        assert_eq!(state.identity_sel, 1, "Insert selects the new identity");
+    }
+    // j on the last identity leaves the list for the fields below.
+    press(&mut app, KeyCode::Char('j'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.field(), SettingsField::IdentityName);
+    }
+    // k from the field below returns to the list, keeping the selection.
+    press(&mut app, KeyCode::Char('k'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.field(), SettingsField::Identities);
+        assert_eq!(state.identity_sel, 1);
+    }
+    let text = render(&mut app, 120, 40);
+    assert!(
+        text.contains("moves on at the ends"),
+        "identity row hint: {text}"
+    );
+    // k on the first identity leaves the list for the fields above.
+    press(&mut app, KeyCode::Char('k'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.identity_sel, 0);
+        assert_eq!(state.field(), SettingsField::Identities);
+    }
+    press(&mut app, KeyCode::Char('k'));
+    if let Some(Overlay::AccountSettings(state)) = app.overlay.as_ref() {
+        assert_eq!(state.field(), SettingsField::Drafts);
     }
 }
 
