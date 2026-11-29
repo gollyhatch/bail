@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph};
 
 use crate::app::App;
 use crate::config::Identity;
@@ -120,6 +120,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     let Some(compose) = app.compose.as_ref() else {
         return;
     };
+    let rect = crate::ui::modal::centered_rect(76, 18, area);
     let identities = app
         .accounts
         .get(compose.account)
@@ -137,8 +138,9 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         .style(styles.base)
         .border_style(styles.border_focused)
         .title(Span::styled(" Compose ", styles.accent));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let inner = block.inner(rect);
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
 
     let [body_area, footer_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
@@ -232,7 +234,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     );
     frame.render_widget(
         Paragraph::new(super::hints::line(
-            "Space identity · A add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave",
+            "i identity · A add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave",
             &styles,
         ))
         .style(styles.base),

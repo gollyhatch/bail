@@ -431,13 +431,17 @@ async fn renders_compose_fields() {
         .lines()
         .find(|line| line.contains("┌ Compose"))
         .expect("compose border");
+    assert!(
+        compose_line.find('┌').unwrap() > 0,
+        "compose dialog is centered and smaller than the screen: {compose_line:?}"
+    );
     assert!(text.contains("From"), "{text}");
     assert!(text.contains("Attachments"), "{text}");
     assert!(text.contains("edit message in external editor"), "{text}");
     assert!(text.contains("Ctrl+S send"), "{text}");
     let footer = text
         .lines()
-        .position(|line| line.contains("Space identity"))
+        .position(|line| line.contains("i identity"))
         .expect("compose footer");
     let col = text.lines().nth(footer).unwrap().find("identity").unwrap() as u16;
     assert_eq!(
@@ -448,7 +452,7 @@ async fn renders_compose_fields() {
 }
 
 #[tokio::test]
-async fn compose_space_cycles_sender_identity() {
+async fn compose_i_cycles_sender_identity() {
     let mut app = app();
     app.accounts[0].cfg.identities = vec![
         bail::config::Identity {
@@ -463,9 +467,9 @@ async fn compose_space_cycles_sender_identity() {
     app.accounts[0].cfg.default_identity = 0;
     press(&mut app, KeyCode::Char('c'));
     assert_eq!(app.compose.as_ref().unwrap().identity_idx, 0);
-    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('i'));
     assert_eq!(app.compose.as_ref().unwrap().identity_idx, 1);
-    press(&mut app, KeyCode::Char(' '));
+    press(&mut app, KeyCode::Char('i'));
     assert_eq!(app.compose.as_ref().unwrap().identity_idx, 0);
 }
 

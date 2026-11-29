@@ -2928,7 +2928,7 @@ impl App {
             }
             return;
         }
-        if !ctrl && key.code == KeyCode::Char(' ') {
+        if !ctrl && key.code == KeyCode::Char('i') {
             let count = self
                 .accounts
                 .get(compose.account)

@@ -233,7 +233,7 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
             "j/k scroll · Space/b page · i images · a attach · L links · r/R/f reply · D/e/s/u/M act · c compose · q/h back · ? help"
         }
         View::Compose => {
-            "Space identity · A add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave"
+            "i identity · A add · x remove · j/k pick · e edit · Ctrl+S send · Esc leave"
         }
     };
     let mut spans = Vec::new();
