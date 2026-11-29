@@ -1,15 +1,25 @@
+use std::io::Read;
 use std::process::ExitCode;
 
 use bail::app::App;
+use bail::cli::SendArgs;
 use bail::config::{Config, resolve_path};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
-struct Args {
+struct Cli {
     /// Override config file path
-    #[arg(long)]
+    #[arg(long, global = true)]
     config: Option<std::path::PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Send a message without starting the TUI; body is read from stdin
+    Send(SendArgs),
 }
 
 fn init_tracing() -> Option<tracing_appender::non_blocking::WorkerGuard> {
@@ -29,8 +39,8 @@ fn init_tracing() -> Option<tracing_appender::non_blocking::WorkerGuard> {
 }
 
 fn main() -> ExitCode {
-    let args = Args::parse();
-    let path = resolve_path(args.config);
+    let cli = Cli::parse();
+    let path = resolve_path(cli.config);
     let config = match Config::load(&path) {
         Ok(config) => config,
         Err(error) => {
@@ -50,6 +60,24 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+
+    if let Some(Command::Send(args)) = cli.command {
+        let mut body = String::new();
+        if let Err(error) = std::io::stdin().read_to_string(&mut body) {
+            eprintln!("bail: cannot read message body from stdin: {error}");
+            return ExitCode::FAILURE;
+        }
+        return match runtime.block_on(bail::cli::send(&config, args, body)) {
+            Ok(()) => {
+                println!("Message sent");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("bail: send: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
 
     let result: anyhow::Result<()> = runtime.block_on(async {
         let mut terminal = ratatui::init();
@@ -73,5 +101,46 @@ fn main() -> ExitCode {
             eprintln!("bail: {error:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_repeatable_send_options() {
+        let cli = Cli::try_parse_from([
+            "bail",
+            "--config",
+            "/tmp/config.toml",
+            "send",
+            "-s",
+            "Subject",
+            "-t",
+            "one@example.com",
+            "--to",
+            "two@example.com",
+            "-c",
+            "cc@example.com",
+            "-b",
+            "bcc@example.com",
+            "-a",
+            "/tmp/one.txt",
+            "--attachment",
+            "/tmp/two.txt",
+            "-f",
+            "me@example.com",
+        ])
+        .unwrap();
+        let Some(Command::Send(args)) = cli.command else {
+            panic!("expected send command");
+        };
+        assert_eq!(args.subject.as_deref(), Some("Subject"));
+        assert_eq!(args.to, ["one@example.com", "two@example.com"]);
+        assert_eq!(args.cc, ["cc@example.com"]);
+        assert_eq!(args.bcc, ["bcc@example.com"]);
+        assert_eq!(args.attachment, ["/tmp/one.txt", "/tmp/two.txt"]);
+        assert_eq!(args.from.as_deref(), Some("me@example.com"));
     }
 }

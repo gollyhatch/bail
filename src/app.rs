@@ -3208,7 +3208,7 @@ fn editor_command() -> (String, Vec<String>) {
     (program, parts.map(str::to_string).collect())
 }
 
-fn resolve_attachment(raw: &str) -> Result<(PathBuf, u64), String> {
+pub fn resolve_attachment(raw: &str) -> Result<(PathBuf, u64), String> {
     let expanded = if let Some(rest) = raw.strip_prefix("~/") {
         dirs::home_dir()
             .map(|home| home.join(rest))
