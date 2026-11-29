@@ -221,6 +221,8 @@ pub struct App {
     pub settings_suspended: Option<SettingsState>,
     /// `bail compose`: no mailbox views, quit once the message is done.
     pub compose_only: bool,
+    /// Draft handed to the first compose screen (CLI prefill).
+    initial_draft: Option<ComposeDraft>,
     compose_started: bool,
     pub pending_compose: Option<(MessageKey, PendingComposeKind)>,
     pub password_queue: Vec<usize>,
@@ -254,9 +256,14 @@ impl App {
     }
 
     /// Session for `bail compose`: no mailbox views, straight to the editor.
-    pub async fn new_compose(config: Config, config_path: PathBuf) -> anyhow::Result<Self> {
+    pub async fn new_compose(
+        config: Config,
+        config_path: PathBuf,
+        draft: ComposeDraft,
+    ) -> anyhow::Result<Self> {
         let mut app = Self::new(config, config_path).await?;
         app.compose_only = true;
+        app.initial_draft = Some(draft);
         app.try_open_compose();
         if !app.compose_started && app.overlay.is_none() && app.accounts.is_empty() {
             // No account to compose from, and no wizard to add one.
@@ -343,6 +350,7 @@ impl App {
             preferences_pending: None,
             settings_suspended: None,
             compose_only: false,
+            initial_draft: None,
             compose_started: false,
             pending_compose: None,
             password_queue: Vec::new(),
@@ -3310,7 +3318,13 @@ impl App {
     }
 
     fn compose_new(&mut self) {
+        let draft = self.initial_draft.take().unwrap_or_default();
+        self.start_compose(draft);
+    }
+
+    fn start_compose(&mut self, draft: ComposeDraft) {
         if self.accounts.is_empty() {
+            self.initial_draft = Some(draft);
             self.open_wizard();
             return;
         }
@@ -3324,7 +3338,7 @@ impl App {
             .get(account)
             .map(|runtime| runtime.cfg.default_identity_index())
             .unwrap_or(0);
-        self.finish_compose(account, identity, ComposeDraft::default());
+        self.finish_compose(account, identity, draft);
     }
 
     fn handle_compose_key(&mut self, key: KeyEvent) {

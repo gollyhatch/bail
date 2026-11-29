@@ -318,19 +318,26 @@ fn open_account_settings(app: &mut App) {
     );
 }
 
-#[tokio::test]
-async fn compose_command_opens_only_the_compose_screen() {
+fn compose_config() -> Config {
     let mut cfg = account_config();
     cfg.incoming.host = "127.0.0.1".to_string();
     cfg.incoming.port = 1;
     cfg.incoming.security = Security::None;
-    let config = Config {
+    Config {
         accounts: vec![cfg],
         ..Default::default()
-    };
-    let mut app = App::new_compose(config, "/tmp/bail-compose-test.toml".into())
-        .await
-        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn compose_command_opens_only_the_compose_screen() {
+    let mut app = App::new_compose(
+        compose_config(),
+        "/tmp/bail-compose-test.toml".into(),
+        bail::mail::ComposeDraft::default(),
+    )
+    .await
+    .unwrap();
     assert!(app.compose.is_some(), "compose opens without the list");
     let text = render(&mut app, 120, 40);
     assert!(text.contains("Compose"), "{text}");
@@ -344,10 +351,33 @@ async fn compose_command_opens_only_the_compose_screen() {
 }
 
 #[tokio::test]
+async fn compose_command_prefills_recipients_and_subject() {
+    let draft = bail::mail::ComposeDraft {
+        to: vec!["one@example.org".to_string(), "two@example.org".to_string()],
+        subject: "Hello there".to_string(),
+        ..Default::default()
+    };
+    let mut app = App::new_compose(
+        compose_config(),
+        "/tmp/bail-compose-prefill.toml".into(),
+        draft,
+    )
+    .await
+    .unwrap();
+    let compose = app.compose.as_ref().expect("compose open");
+    assert_eq!(compose.to.value, "one@example.org, two@example.org");
+    assert_eq!(compose.subject.value, "Hello there");
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Hello there"), "{text}");
+    assert!(text.contains("2 recipient(s)"), "{text}");
+}
+
+#[tokio::test]
 async fn compose_command_without_accounts_quits_after_the_wizard() {
     let mut app = App::new_compose(
         Config::default(),
         "/tmp/bail-compose-no-accounts.toml".into(),
+        bail::mail::ComposeDraft::default(),
     )
     .await
     .unwrap();

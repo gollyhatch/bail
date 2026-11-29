@@ -28,7 +28,7 @@ install -m 755 target/release/bail ~/.local/bin/bail
 ```
 bail [--config PATH]              # start the TUI (default)
 bail send [OPTIONS]               # send a message; body is read from stdin
-bail compose                      # open the compose screen without the mailbox views
+bail compose [-t TO] [-s SUBJECT] # open the compose screen without the mailbox views
 bail check                        # scan inboxes once and notify about new mail
 bail watch [-d|--daemon]          # watch inboxes and notify as mail arrives
 ```
@@ -39,7 +39,7 @@ bail watch [-d|--daemon]          # watch inboxes and notify as mail arrives
 printf 'Body text\n' | bail send -t you@example.org -s 'Hello' -f me@example.com
 ```
 
-`bail compose` skips the mailbox entirely: no header, message list, or loading state, just the compose screen using the default identity of the first account. Sending (`Ctrl+S`) or leaving (`Esc`/`q`, which saves a draft when the body changed) ends the session. With no account configured it opens the account wizard and exits if that is cancelled.
+`bail compose` skips the mailbox entirely: no header, message list, or loading state, just the compose screen using the default identity of the first account. `-t/--to` (repeatable) prefills the recipients and `-s/--subject` the subject; the body is written in the editor. Sending (`Ctrl+S`) or leaving (`Esc`/`q`, which saves a draft when the body changed) ends the session. With no account configured it opens the account wizard and exits if that is cancelled.
 
 `check` and `watch` share a TOML cache of already-reported messages (`$XDG_CACHE_HOME/bail/check-seen.toml`), so a message is reported once. `watch -d` re-launches itself detached in its own process group and prints the child PID. IMAP accounts use IDLE with a 29 minute refresh, reconnect after 30 seconds, and fall back to polling every 60 seconds; POP3 accounts always poll every 60 seconds. Notifications from `watch` carry **Mark read** and **Archive** actions (archive needs `archive_folder`).
 

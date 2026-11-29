@@ -2,7 +2,7 @@ use std::io::Read;
 use std::process::ExitCode;
 
 use bail::app::App;
-use bail::cli::{SendArgs, WatchArgs};
+use bail::cli::{ComposeArgs, SendArgs, WatchArgs};
 use bail::config::{Config, resolve_path};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
@@ -21,7 +21,7 @@ enum Command {
     /// Send a message without starting the TUI; body is read from stdin
     Send(SendArgs),
     /// Open the compose screen without the mailbox views
-    Compose,
+    Compose(ComposeArgs),
     /// Check configured inboxes and notify about new mail
     Check,
     /// Watch inboxes over IDLE and notify about new mail as it arrives
@@ -119,8 +119,13 @@ fn main() -> ExitCode {
                 }
             };
         }
-        Some(Command::Compose) => {
-            let result = run_tui(&runtime, config, path, true);
+        Some(Command::Compose(args)) => {
+            let draft = bail::mail::ComposeDraft {
+                to: args.to,
+                subject: args.subject.unwrap_or_default(),
+                ..Default::default()
+            };
+            let result = run_tui(&runtime, config, path, Some(draft));
             return match result {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
@@ -132,7 +137,7 @@ fn main() -> ExitCode {
         None => {}
     }
 
-    let result = run_tui(&runtime, config, path, false);
+    let result = run_tui(&runtime, config, path, None);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -146,7 +151,7 @@ fn run_tui(
     runtime: &tokio::runtime::Runtime,
     config: Config,
     path: std::path::PathBuf,
-    compose_only: bool,
+    draft: Option<bail::mail::ComposeDraft>,
 ) -> anyhow::Result<()> {
     runtime.block_on(async {
         let mut terminal = ratatui::init();
@@ -156,10 +161,9 @@ fn run_tui(
             previous(info);
         }));
         let outcome = async {
-            let mut app = if compose_only {
-                App::new_compose(config, path.clone()).await?
-            } else {
-                App::new(config, path.clone()).await?
+            let mut app = match draft {
+                Some(draft) => App::new_compose(config, path.clone(), draft).await?,
+                None => App::new(config, path.clone()).await?,
             };
             app.run(&mut terminal).await
         }
@@ -208,13 +212,34 @@ mod tests {
     #[test]
     fn parses_compose_command() {
         let cli = Cli::try_parse_from(["bail", "compose"]).unwrap();
-        assert!(matches!(cli.command, Some(Command::Compose)));
-        let cli = Cli::try_parse_from(["bail", "--config", "/tmp/c.toml", "compose"]).unwrap();
+        let Some(Command::Compose(args)) = cli.command else {
+            panic!("expected compose command");
+        };
+        assert!(args.to.is_empty());
+        assert!(args.subject.is_none());
+
+        let cli = Cli::try_parse_from([
+            "bail",
+            "--config",
+            "/tmp/c.toml",
+            "compose",
+            "-t",
+            "one@example.com",
+            "--to",
+            "two@example.com",
+            "-s",
+            "Hello",
+        ])
+        .unwrap();
         assert_eq!(
             cli.config.as_deref(),
             Some(std::path::Path::new("/tmp/c.toml"))
         );
-        assert!(matches!(cli.command, Some(Command::Compose)));
+        let Some(Command::Compose(args)) = cli.command else {
+            panic!("expected compose command");
+        };
+        assert_eq!(args.to, ["one@example.com", "two@example.com"]);
+        assert_eq!(args.subject.as_deref(), Some("Hello"));
     }
 
     #[test]

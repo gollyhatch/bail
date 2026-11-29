@@ -10,6 +10,16 @@ pub struct WatchArgs {
     pub daemon: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct ComposeArgs {
+    /// Recipient (repeatable)
+    #[arg(short = 't', long = "to", action = ArgAction::Append)]
+    pub to: Vec<String>,
+    /// Subject line
+    #[arg(short = 's', long = "subject")]
+    pub subject: Option<String>,
+}
+
 /// Set on the detached child spawned by `watch --daemon`.
 const DAEMON_ENV: &str = "BAIL_WATCH_DAEMON";
 
