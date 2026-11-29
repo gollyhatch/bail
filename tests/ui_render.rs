@@ -746,6 +746,43 @@ async fn local_filter_still_works() {
 }
 
 #[tokio::test]
+async fn threads_collapse_and_expand() {
+    let mut app = app();
+    let date = |raw: &str| {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    };
+    let mut root = envelope(3, "Thread root", false);
+    root.message_id = Some("<root@example.org>".to_string());
+    root.references = Vec::new();
+    root.date = Some(date("2024-01-04T03:04:05Z"));
+    let mut second = envelope(2, "Second reply", true);
+    second.message_id = Some("<second@example.org>".to_string());
+    second.references = vec!["<root@example.org>".to_string()];
+    second.date = Some(date("2024-01-03T03:04:05Z"));
+    let mut first = envelope(1, "First reply", true);
+    first.message_id = Some("<first@example.org>".to_string());
+    first.references = vec!["<root@example.org>".to_string()];
+    first.date = Some(date("2024-01-02T03:04:05Z"));
+    app.accounts[0].inbox = vec![root, second, first];
+    app.threads = true;
+    app.rebuild_unified();
+
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Thread root"), "{text}");
+    assert!(text.contains("(3)"), "thread count shown: {text}");
+    assert!(!text.contains("Second reply"), "{text}");
+    assert!(!text.contains("First reply"), "{text}");
+
+    press(&mut app, KeyCode::Enter);
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Thread root"), "{text}");
+    assert!(text.contains("Second reply"), "{text}");
+    assert!(text.contains("First reply"), "{text}");
+}
+
+#[tokio::test]
 async fn folder_view_sorts_newest_first() {
     let mut app = app();
     let older = envelope(1, "First seeded subject", true);

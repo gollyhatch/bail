@@ -74,6 +74,9 @@ pub struct Config {
     /// Show image attachments in the reader by default.
     #[serde(default)]
     pub images: bool,
+    /// Group messages into conversations at startup.
+    #[serde(default)]
+    pub threads: bool,
     #[serde(default)]
     pub accounts: Vec<AccountConfig>,
 }
@@ -103,6 +106,7 @@ impl Default for Config {
             list_margin_vertical: default_list_margin_vertical(),
             browser: None,
             images: false,
+            threads: false,
             accounts: Vec::new(),
         }
     }
@@ -117,6 +121,7 @@ impl fmt::Debug for Config {
             .field("list_margin_vertical", &self.list_margin_vertical)
             .field("browser", &self.browser)
             .field("images", &self.images)
+            .field("threads", &self.threads)
             .field("accounts", &self.accounts)
             .finish()
     }
@@ -630,6 +635,17 @@ username = "old"
         assert_eq!(cfg.list_margin_vertical, 1);
         assert!(cfg.browser.is_none());
         assert!(!cfg.images);
+        assert!(!cfg.threads, "threads are off by default");
+    }
+
+    #[test]
+    fn threads_option_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let cfg: Config = toml::from_str("threads = true\n").unwrap();
+        assert!(cfg.threads);
+        cfg.save(&path).unwrap();
+        assert!(Config::load(&path).unwrap().threads);
     }
 
     #[test]

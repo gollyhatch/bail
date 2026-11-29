@@ -47,6 +47,7 @@ const SECTIONS: &[Section] = &[
             ("Space", "select message"),
             ("/", "filter messages"),
             ("F", "search the mailbox on the server"),
+            ("T", "toggle threaded conversations"),
             ("z", "undo the last move"),
             ("Ctrl+A", "select all messages"),
             ("Esc", "clear selection or filter"),

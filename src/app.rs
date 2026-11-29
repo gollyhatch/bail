@@ -164,6 +164,16 @@ pub struct UndoBatch {
     pub entries: Vec<crate::mail::UndoEntry>,
 }
 
+/// Conversation placement of a row in the message list.
+#[derive(Clone, Debug)]
+pub struct ThreadInfo {
+    pub id: String,
+    pub count: usize,
+    /// 0 for the thread root, 1 for the replies shown under it.
+    pub depth: u8,
+    pub expanded: bool,
+}
+
 pub struct App {
     pub config: Config,
     pub config_path: PathBuf,
@@ -185,6 +195,11 @@ pub struct App {
     pub selected_folder: Option<(AccountId, String)>,
     pub unified: Vec<EnvelopeRef>,
     pub visible: Vec<EnvelopeRef>,
+    /// Conversation grouping, toggled at runtime with `T`.
+    pub threads: bool,
+    pub expanded: HashSet<String>,
+    /// Thread membership of every row in `visible` when threads are on.
+    pub thread: HashMap<MessageKey, ThreadInfo>,
     pub seen_pop3: HashSet<(AccountId, String)>,
     pub filter: String,
     pub bulk: HashSet<MessageKey>,
@@ -251,6 +266,7 @@ impl App {
             Picker::halfblocks()
         };
         let images_enabled = config.images;
+        let threads = config.threads;
         let mut app = Self {
             config,
             config_path,
@@ -271,6 +287,9 @@ impl App {
             selected_folder: None,
             unified: Vec::new(),
             visible: Vec::new(),
+            threads,
+            expanded: HashSet::new(),
+            thread: HashMap::new(),
             seen_pop3: HashSet::new(),
             filter: String::new(),
             bulk: HashSet::new(),
@@ -715,6 +734,7 @@ impl App {
             Action::ToggleRead => self.toggle_read_current(),
             Action::MoveTo => self.move_current(),
             Action::Undo => self.undo_last(),
+            Action::ToggleThreads => self.toggle_threads(),
             Action::Attachments => self.open_attachments(),
             Action::OpenLinks => self.open_link_picker(),
             Action::ToggleImages => self.toggle_images(),
@@ -764,9 +784,24 @@ impl App {
     }
 
     fn activate_selection(&mut self) {
-        if let Some(key) = self.selected_key() {
-            self.open_message(key);
+        let Some(key) = self.selected_key() else {
+            return;
+        };
+        if self.threads
+            && let Some(info) = self.thread.get(&key).cloned()
+            && info.count > 1
+            && info.depth == 0
+        {
+            if !self.expanded.remove(&info.id) {
+                self.expanded.insert(info.id.clone());
+            }
+            self.refresh_visible();
+            if let Some(index) = self.visible.iter().position(|item| item.key == key) {
+                self.list.select(Some(index));
+            }
+            return;
         }
+        self.open_message(key);
     }
 
     pub fn selected_key(&self) -> Option<MessageKey> {
@@ -833,7 +868,6 @@ impl App {
     }
 
     pub fn rebuild_unified(&mut self) {
-        let previous = self.selected_key();
         let mut refs = Vec::new();
         for (idx, account) in self.accounts.iter().enumerate() {
             for envelope in &account.inbox {
@@ -843,18 +877,13 @@ impl App {
         sort_unified(&mut refs);
         self.unified = refs;
         if self.selected_folder.is_none() {
-            self.visible = self.unified.clone();
-            self.apply_message_filter();
-            self.restore_selection(previous);
-            let visible_keys: HashSet<MessageKey> =
-                self.visible.iter().map(|item| item.key.clone()).collect();
-            self.bulk.retain(|key| visible_keys.contains(key));
+            self.refresh_visible();
         }
     }
 
     pub fn refresh_visible(&mut self) {
         let previous = self.selected_key();
-        self.visible = if let Some((account, folder)) = &self.selected_folder {
+        let base = if let Some((account, folder)) = &self.selected_folder {
             let mut refs: Vec<EnvelopeRef> = self
                 .folder_cache
                 .get(&(*account, folder.clone()))
@@ -875,33 +904,59 @@ impl App {
         } else {
             self.unified.clone()
         };
-        self.apply_message_filter();
+        let filtered = self.filter_items(base);
+        if self.threads {
+            let (rows, info) = project_threads(&filtered, &self.expanded);
+            self.visible = rows;
+            self.thread = info;
+        } else {
+            self.visible = filtered;
+            self.thread.clear();
+        }
         self.restore_selection(previous);
         let visible_keys: HashSet<MessageKey> =
             self.visible.iter().map(|item| item.key.clone()).collect();
         self.bulk.retain(|key| visible_keys.contains(key));
     }
 
-    fn apply_message_filter(&mut self) {
+    fn filter_items(&self, items: Vec<EnvelopeRef>) -> Vec<EnvelopeRef> {
         if self.filter.is_empty() {
-            return;
+            return items;
         }
         let matcher = SkimMatcherV2::default().ignore_case();
         let query = self.filter.clone();
-        self.visible.retain(|item| {
-            let mut haystack = item.envelope.subject.clone();
-            haystack.push(' ');
-            haystack.push_str(&item.envelope.sender());
-            for mailbox in &item.envelope.from {
+        items
+            .into_iter()
+            .filter(|item| {
+                let mut haystack = item.envelope.subject.clone();
                 haystack.push(' ');
-                haystack.push_str(&mailbox.address);
-            }
-            haystack.push(' ');
-            haystack.push_str(&item.account_name);
-            haystack.push(' ');
-            haystack.push_str(&item.key.folder);
-            crate::filter::fuzzy_score(&matcher, &haystack, &query).is_some()
-        });
+                haystack.push_str(&item.envelope.sender());
+                for mailbox in &item.envelope.from {
+                    haystack.push(' ');
+                    haystack.push_str(&mailbox.address);
+                }
+                haystack.push(' ');
+                haystack.push_str(&item.account_name);
+                haystack.push(' ');
+                haystack.push_str(&item.key.folder);
+                crate::filter::fuzzy_score(&matcher, &haystack, &query).is_some()
+            })
+            .collect()
+    }
+
+    /// Switch conversation grouping on or off for this session.
+    fn toggle_threads(&mut self) {
+        self.threads = !self.threads;
+        self.expanded.clear();
+        self.refresh_visible();
+        self.toast(
+            ToastKind::Info,
+            if self.threads {
+                "threads on"
+            } else {
+                "threads off"
+            },
+        );
     }
 
     fn open_filter_prompt(&mut self) {
@@ -3630,6 +3685,83 @@ fn parse_mailto(url: &str) -> ComposeDraft {
     draft
 }
 
+/// Group rows into conversations, honouring the set of expanded thread ids.
+///
+/// `items` is ordered newest first; the first row of a conversation is its root.
+pub fn project_threads(
+    items: &[EnvelopeRef],
+    expanded: &HashSet<String>,
+) -> (Vec<EnvelopeRef>, HashMap<MessageKey, ThreadInfo>) {
+    fn thread_id(item: &EnvelopeRef) -> String {
+        let id = item
+            .envelope
+            .references
+            .first()
+            .or(item.envelope.in_reply_to.as_ref())
+            .or(item.envelope.message_id.as_ref())
+            .map(|id| crate::mail::mime::normalize_message_id(id).to_lowercase());
+        match id {
+            Some(id) => format!("{}:{}", item.key.account, id),
+            None => format!(
+                "{}:uid:{}:{}",
+                item.key.account, item.key.folder, item.key.uid
+            ),
+        }
+    }
+
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, (EnvelopeRef, Vec<EnvelopeRef>)> = HashMap::new();
+    for item in items {
+        let id = thread_id(item);
+        match groups.get_mut(&id) {
+            Some((_, members)) => members.push(item.clone()),
+            None => {
+                order.push(id.clone());
+                groups.insert(id, (item.clone(), Vec::new()));
+            }
+        }
+    }
+
+    let mut rows = Vec::with_capacity(items.len());
+    let mut info = HashMap::new();
+    for id in order {
+        let Some((root, members)) = groups.remove(&id) else {
+            continue;
+        };
+        let count = members.len() + 1;
+        if count == 1 {
+            rows.push(root);
+            continue;
+        }
+        let is_expanded = expanded.contains(&id);
+        info.insert(
+            root.key.clone(),
+            ThreadInfo {
+                id: id.clone(),
+                count,
+                depth: 0,
+                expanded: is_expanded,
+            },
+        );
+        rows.push(root);
+        if is_expanded {
+            for member in members {
+                info.insert(
+                    member.key.clone(),
+                    ThreadInfo {
+                        id: id.clone(),
+                        count,
+                        depth: 1,
+                        expanded: true,
+                    },
+                );
+                rows.push(member);
+            }
+        }
+    }
+    (rows, info)
+}
+
 /// Sort unified rows newest first; undated messages go last.
 pub fn sort_unified(items: &mut [EnvelopeRef]) {
     items.sort_by(|a, b| {
@@ -3718,5 +3850,94 @@ mod tests {
         std::fs::write(&first, b"x").unwrap();
         let second = unique_path(dir.path(), "report.pdf");
         assert_eq!(second.file_name().unwrap(), "report (1).pdf");
+    }
+
+    fn thread_row(account: AccountId, uid: u32, id: &str, references: &[&str]) -> EnvelopeRef {
+        EnvelopeRef {
+            key: MessageKey {
+                account,
+                folder: "INBOX".to_string(),
+                uid,
+            },
+            account_name: format!("Account {account}"),
+            envelope: Envelope {
+                uid,
+                message_id: Some(id.to_string()),
+                references: references.iter().map(|r| r.to_string()).collect(),
+                ..Envelope::default()
+            },
+        }
+    }
+
+    #[test]
+    fn project_threads_collapses_replies_into_the_first_row() {
+        let items = vec![
+            thread_row(0, 3, "<root@x>", &[]),
+            thread_row(0, 2, "<two@x>", &["<root@x>"]),
+            thread_row(0, 1, "<one@x>", &["<root@x>"]),
+        ];
+        let (rows, info) = project_threads(&items, &HashSet::new());
+        assert_eq!(rows.len(), 1, "members are hidden while collapsed");
+        assert_eq!(rows[0].key.uid, 3);
+        let root = info.get(&rows[0].key).expect("root info");
+        assert_eq!(root.count, 3);
+        assert_eq!(root.depth, 0);
+        assert!(!root.expanded);
+        assert_eq!(info.len(), 1, "hidden members carry no row info");
+    }
+
+    #[test]
+    fn project_threads_shows_expanded_members_in_order() {
+        let items = vec![
+            thread_row(0, 3, "<root@x>", &[]),
+            thread_row(0, 2, "<two@x>", &["<root@x>"]),
+            thread_row(0, 1, "<one@x>", &["<root@x>"]),
+        ];
+        let id = info_id(&items[0]);
+        let (rows, info) = project_threads(&items, &HashSet::from([id]));
+        let uids: Vec<u32> = rows.iter().map(|row| row.key.uid).collect();
+        assert_eq!(uids, [3, 2, 1]);
+        let depths: Vec<u8> = rows
+            .iter()
+            .map(|row| info.get(&row.key).expect("row info").depth)
+            .collect();
+        assert_eq!(depths, [0, 1, 1]);
+        assert!(info.get(&rows[0].key).expect("root info").expanded);
+    }
+
+    #[test]
+    fn project_threads_leaves_singletons_alone() {
+        let items = vec![
+            thread_row(0, 2, "<solo-two@x>", &[]),
+            thread_row(0, 1, "<solo-one@x>", &[]),
+        ];
+        let (rows, info) = project_threads(&items, &HashSet::new());
+        assert_eq!(rows.len(), 2);
+        assert!(info.is_empty(), "single-message threads get no metadata");
+    }
+
+    #[test]
+    fn project_threads_separates_accounts() {
+        let items = vec![
+            thread_row(0, 2, "<same@x>", &[]),
+            thread_row(1, 2, "<same@x>", &[]),
+        ];
+        let (rows, info) = project_threads(&items, &HashSet::new());
+        assert_eq!(
+            rows.len(),
+            2,
+            "equal message ids in different accounts differ"
+        );
+        assert!(info.is_empty());
+    }
+
+    fn info_id(item: &EnvelopeRef) -> String {
+        format!(
+            "{}:{}",
+            item.key.account,
+            crate::mail::mime::normalize_message_id(
+                item.envelope.message_id.as_deref().expect("message id")
+            )
+        )
     }
 }

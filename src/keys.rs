@@ -39,6 +39,7 @@ pub enum Action {
     ToggleRead,
     MoveTo,
     Undo,
+    ToggleThreads,
     Attachments,
     OpenLinks,
     ToggleImages,
@@ -163,6 +164,7 @@ pub fn list_action(key: &KeyEvent) -> Option<Action> {
         KeyCode::Char('u') if plain(key) => Some(Action::ToggleRead),
         KeyCode::Char('M') if plain(key) => Some(Action::MoveTo),
         KeyCode::Char('z') if plain(key) => Some(Action::Undo),
+        KeyCode::Char('T') if plain(key) => Some(Action::ToggleThreads),
         KeyCode::Esc => Some(Action::Back),
         _ => None,
     }
@@ -198,6 +200,7 @@ pub fn reader_action(key: &KeyEvent) -> Option<Action> {
         KeyCode::Char('u') if plain(key) => Some(Action::ToggleRead),
         KeyCode::Char('M') if plain(key) => Some(Action::MoveTo),
         KeyCode::Char('z') if plain(key) => Some(Action::Undo),
+        KeyCode::Char('T') if plain(key) => Some(Action::ToggleThreads),
         _ => None,
     }
 }

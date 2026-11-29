@@ -114,7 +114,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         .iter()
         .map(|item| date_bucket(&item.envelope))
         .collect();
-    let show_headers = {
+    let show_headers = !app.threads && {
         let mut distinct: Vec<DateBucket> = buckets.clone();
         distinct.sort_by_key(|bucket| *bucket as u8);
         distinct.dedup();
@@ -195,12 +195,33 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
             Span::styled(" ", secondary_style)
         };
         let subject_text = truncate(&envelope.subject, content_width.saturating_sub(2) as usize);
-        let mut subject_spans = vec![
-            Span::styled(" ".repeat(h_margin as usize), subject_style),
-            marker,
-            Span::styled(" ", subject_style),
-            Span::styled(subject_text, subject_style),
-        ];
+        let info = app.thread.get(&item.key);
+        let mut subject_spans = vec![Span::styled(" ".repeat(h_margin as usize), subject_style)];
+        if let Some(info) = info {
+            if info.depth > 0 {
+                subject_spans.push(Span::styled("└ ", styles.muted));
+            } else if info.count > 1 {
+                subject_spans.push(Span::styled(
+                    if info.expanded { "▾ " } else { "▸ " },
+                    styles.accent,
+                ));
+            }
+        }
+        subject_spans.push(marker);
+        subject_spans.push(Span::styled(" ", subject_style));
+        subject_spans.push(Span::styled(subject_text, subject_style));
+        if let Some(info) = info
+            && info.count > 1
+        {
+            subject_spans.push(Span::styled(
+                format!(" ({})", info.count),
+                if info.depth > 0 {
+                    secondary_style
+                } else {
+                    styles.muted
+                },
+            ));
+        }
         let row_highlight = if both {
             Some(styles.selected_active)
         } else if selected {
