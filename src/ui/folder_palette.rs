@@ -44,19 +44,14 @@ impl FolderPaletteState {
             move_keys,
         };
         state.refilter();
-        if state.move_keys.is_empty() {
-            if let Some((account, folder)) = active {
-                if let Some(index) = state.entries.iter().position(|entry| {
-                    entry.account == Some(account)
-                        && entry.folder.as_deref() == Some(folder.as_str())
-                }) {
-                    if let Some(position) =
-                        state.matches.iter().position(|matched| *matched == index)
-                    {
-                        state.selected = position;
-                    }
-                }
-            }
+        if state.move_keys.is_empty()
+            && let Some((account, folder)) = active
+            && let Some(index) = state.entries.iter().position(|entry| {
+                entry.account == Some(account) && entry.folder.as_deref() == Some(folder.as_str())
+            })
+            && let Some(position) = state.matches.iter().position(|matched| *matched == index)
+        {
+            state.selected = position;
         }
         state
     }

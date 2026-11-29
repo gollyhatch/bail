@@ -179,32 +179,26 @@ pub fn preset_hint(email: &str) -> Option<String> {
 fn candidate_with_username(
     source: DiscoverySource,
     protocol: IncomingProtocol,
-    incoming_host: &str,
-    incoming_port: u16,
-    incoming_security: Security,
-    outgoing_host: &str,
-    outgoing_port: u16,
-    outgoing_security: Security,
-    email: &str,
+    incoming: (&str, u16, Security),
+    outgoing: (&str, u16, Security),
     username: &str,
 ) -> Candidate {
-    let _ = email;
     Candidate {
         source,
         protocol,
         incoming: IncomingConfig {
             protocol,
-            host: incoming_host.to_string(),
-            port: incoming_port,
-            security: incoming_security,
+            host: incoming.0.to_string(),
+            port: incoming.1,
+            security: incoming.2,
             username: username.to_string(),
             password: None,
             ca_file: None,
         },
         outgoing: OutgoingConfig {
-            host: outgoing_host.to_string(),
-            port: outgoing_port,
-            security: outgoing_security,
+            host: outgoing.0.to_string(),
+            port: outgoing.1,
+            security: outgoing.2,
             username: username.to_string(),
             password: None,
             ca_file: None,
@@ -331,13 +325,8 @@ pub fn parse_autoconfig(xml: &str, email: &str) -> (Vec<Candidate>, Vec<String>)
             let mut candidate = candidate_with_username(
                 DiscoverySource::Autoconfig,
                 *protocol,
-                host,
-                *port,
-                *security,
-                out_host,
-                *out_port,
-                *out_security,
-                email,
+                (host, *port, *security),
+                (out_host, *out_port, *out_security),
                 username,
             );
             candidate.outgoing.username = out_user.clone();
@@ -351,13 +340,8 @@ pub fn parse_autoconfig(xml: &str, email: &str) -> (Vec<Candidate>, Vec<String>)
                 candidates.push(candidate_with_username(
                     DiscoverySource::Autoconfig,
                     IncomingProtocol::Imap,
-                    host,
-                    *port,
-                    *security,
-                    out_host,
-                    *out_port,
-                    *out_security,
-                    email,
+                    (host, *port, *security),
+                    (out_host, *out_port, *out_security),
                     email,
                 ));
             }
@@ -436,13 +420,8 @@ pub fn guess_candidates(email: &str) -> Vec<Candidate> {
             out.push(candidate_with_username(
                 DiscoverySource::Guess,
                 protocol,
-                &incoming_host,
-                port,
-                security,
-                &outgoing_host,
-                out_port,
-                out_security,
-                email,
+                (&incoming_host, port, security),
+                (&outgoing_host, out_port, out_security),
                 email,
             ));
         }
@@ -738,10 +717,10 @@ pub async fn discover(email: &str) -> DiscoveryOutcome {
     }
     groups.push(guess_candidates(email));
     let mut candidates = merge_candidates(groups);
-    if candidates.is_empty() {
-        if let Some(domain) = domain_of(email) {
-            candidates.push(fallback_candidate(&domain, email));
-        }
+    if candidates.is_empty()
+        && let Some(domain) = domain_of(email)
+    {
+        candidates.push(fallback_candidate(&domain, email));
     }
     DiscoveryOutcome {
         candidates,
@@ -753,13 +732,8 @@ fn fallback_candidate(domain: &str, email: &str) -> Candidate {
     candidate_with_username(
         DiscoverySource::Guess,
         IncomingProtocol::Imap,
-        &format!("imap.{domain}"),
-        993,
-        Security::Ssl,
-        &format!("smtp.{domain}"),
-        465,
-        Security::Ssl,
-        email,
+        (&format!("imap.{domain}"), 993, Security::Ssl),
+        (&format!("smtp.{domain}"), 465, Security::Ssl),
         email,
     )
 }

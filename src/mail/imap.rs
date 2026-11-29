@@ -242,11 +242,11 @@ impl ImapAccount {
     }
 
     fn invalidate_if_dead(state: &mut ImapState, result: &Result<impl Sized, MailError>) {
-        if let Err(err) = result {
-            if err.is_connection_failure() {
-                state.session = None;
-                state.selected = None;
-            }
+        if let Err(err) = result
+            && err.is_connection_failure()
+        {
+            state.session = None;
+            state.selected = None;
         }
     }
 

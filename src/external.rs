@@ -73,10 +73,10 @@ pub fn parse(text: &str) -> Result<ExternalDraft, String> {
 
 pub fn address(value: &str) -> String {
     let trimmed = value.trim();
-    if let (Some(start), Some(end)) = (trimmed.rfind('<'), trimmed.rfind('>')) {
-        if start < end {
-            return trimmed[start + 1..end].trim().to_string();
-        }
+    if let (Some(start), Some(end)) = (trimmed.rfind('<'), trimmed.rfind('>'))
+        && start < end
+    {
+        return trimmed[start + 1..end].trim().to_string();
     }
     trimmed.to_string()
 }

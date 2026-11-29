@@ -16,12 +16,14 @@ use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Color;
 
+type AppendLog = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+
 struct MockAccount {
     id: AccountId,
     folders: Vec<Folder>,
     inbox: Vec<Envelope>,
     bodies: Vec<(u32, ParsedMessage)>,
-    appends: Option<Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>>,
+    appends: Option<AppendLog>,
 }
 
 #[async_trait]
@@ -197,7 +199,7 @@ fn app() -> App {
     app_with_appends(None)
 }
 
-fn app_with_appends(appends: Option<Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>>) -> App {
+fn app_with_appends(appends: Option<AppendLog>) -> App {
     let cfg = account_config();
     let account = AccountRuntime {
         cfg: cfg.clone(),

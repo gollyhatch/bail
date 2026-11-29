@@ -611,17 +611,15 @@ fn simple_line(
             },
         ),
     ]));
-    if focused {
-        if let Some(line) = lines.last_mut() {
-            line.spans.push(Span::styled(
-                " ".repeat(120),
-                if editing {
-                    styles.active_selected
-                } else {
-                    styles.selected
-                },
-            ));
-        }
+    if focused && let Some(line) = lines.last_mut() {
+        line.spans.push(Span::styled(
+            " ".repeat(120),
+            if editing {
+                styles.active_selected
+            } else {
+                styles.selected
+            },
+        ));
     }
     index
 }

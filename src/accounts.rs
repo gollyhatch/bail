@@ -140,7 +140,10 @@ pub fn spawn_body(tx: &UnboundedSender<AppEvent>, key: MessageKey, mail: Arc<dyn
             .fetch_message(&key.folder, key.uid)
             .await
             .map_err(|e| e.to_string());
-        let _ = tx.send(AppEvent::Body { key, result });
+        let _ = tx.send(AppEvent::Body {
+            key,
+            result: Box::new(result),
+        });
     });
 }
 

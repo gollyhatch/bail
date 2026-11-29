@@ -52,10 +52,9 @@ impl ThemePickerState {
         if let Some(index) = state.themes.iter().position(|theme| {
             theme.name == state.previous.name
                 || theme.display_name == state.previous.theme.meta.name
-        }) {
-            if let Some(position) = state.matches.iter().position(|matched| *matched == index) {
-                state.selected = position;
-            }
+        }) && let Some(position) = state.matches.iter().position(|matched| *matched == index)
+        {
+            state.selected = position;
         }
         state
     }

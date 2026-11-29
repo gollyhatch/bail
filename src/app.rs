@@ -78,7 +78,7 @@ pub enum AppEvent {
     },
     Body {
         key: MessageKey,
-        result: Result<ParsedMessage, String>,
+        result: Box<Result<ParsedMessage, String>>,
     },
     ActionDone {
         key: MessageKey,
@@ -362,19 +362,19 @@ impl App {
         let mail = runtime.mail.clone();
         accounts::spawn_folders(&self.events_tx, account, mail.clone());
         accounts::spawn_inbox(&self.events_tx, account, mail, self.config.page_size);
-        if let Some((open_account, folder)) = self.selected_folder.clone() {
-            if open_account == account {
-                self.folder_cache.remove(&(account, folder.clone()));
-                self.loading_folder = Some((account, folder.clone()));
-                if let Some(runtime) = self.accounts.get(account) {
-                    accounts::spawn_folder_envelopes(
-                        &self.events_tx,
-                        account,
-                        folder,
-                        runtime.mail.clone(),
-                        self.config.page_size,
-                    );
-                }
+        if let Some((open_account, folder)) = self.selected_folder.clone()
+            && open_account == account
+        {
+            self.folder_cache.remove(&(account, folder.clone()));
+            self.loading_folder = Some((account, folder.clone()));
+            if let Some(runtime) = self.accounts.get(account) {
+                accounts::spawn_folder_envelopes(
+                    &self.events_tx,
+                    account,
+                    folder,
+                    runtime.mail.clone(),
+                    self.config.page_size,
+                );
             }
         }
     }
@@ -639,10 +639,10 @@ impl App {
             Action::MoveUp => self.nav(-1, false),
             Action::First => self.nav(0, true),
             Action::Last => self.nav(0, false),
-            Action::HalfPageDown => self.nav((self.list_page_items() / 2).max(1) as i32, false),
-            Action::HalfPageUp => self.nav(-((self.list_page_items() / 2).max(1) as i32), false),
-            Action::PageDown => self.nav(self.list_page_items() as i32, false),
-            Action::PageUp => self.nav(-(self.list_page_items() as i32), false),
+            Action::HalfPageDown => self.nav((self.list_page_items() / 2).max(1), false),
+            Action::HalfPageUp => self.nav(-(self.list_page_items() / 2).max(1), false),
+            Action::PageDown => self.nav(self.list_page_items(), false),
+            Action::PageUp => self.nav(-self.list_page_items(), false),
             Action::Open => self.activate_selection(),
             Action::ToggleSelect => self.toggle_select(),
             Action::SelectAll => self.select_all(),
@@ -906,11 +906,7 @@ impl App {
 
     fn back_to_list(&mut self) {
         self.reader = None;
-        if self.selected_folder.is_some() || !self.unified.is_empty() {
-            self.view = View::List;
-        } else {
-            self.view = View::List;
-        }
+        self.view = View::List;
     }
 
     fn refresh_all(&mut self) {
@@ -953,7 +949,7 @@ impl App {
                 self.toasts
                     .retain(|toast| toast.created.elapsed() < Duration::from_secs(5));
                 // Safety net for servers whose IDLE connection is unavailable or stale.
-                if self.tick % 240 == 0 {
+                if self.tick.is_multiple_of(240) {
                     self.poll_imap_accounts();
                 }
             }
@@ -1042,31 +1038,31 @@ impl App {
                     }
                 }
             }
-            AppEvent::Body { key, result } => match result {
+            AppEvent::Body { key, result } => match *result {
                 Ok(message) => {
                     self.bodies.insert(key.clone(), message.clone());
                     let mut opened = false;
-                    if let Some(reader) = &mut self.reader {
-                        if reader.key == key {
-                            reader.set_message(message.clone());
-                            opened = true;
-                        }
+                    if let Some(reader) = &mut self.reader
+                        && reader.key == key
+                    {
+                        reader.set_message(message.clone());
+                        opened = true;
                     }
                     if opened {
                         self.mark_seen(key.clone(), true, true);
                     }
-                    if let Some((pending_key, kind)) = self.pending_compose.clone() {
-                        if pending_key == key {
-                            self.pending_compose = None;
-                            self.build_compose_from_message(&key, kind);
-                        }
+                    if let Some((pending_key, kind)) = self.pending_compose.clone()
+                        && pending_key == key
+                    {
+                        self.pending_compose = None;
+                        self.build_compose_from_message(&key, kind);
                     }
                 }
                 Err(error) => {
-                    if let Some(reader) = &mut self.reader {
-                        if reader.key == key {
-                            reader.loading = false;
-                        }
+                    if let Some(reader) = &mut self.reader
+                        && reader.key == key
+                    {
+                        reader.loading = false;
                     }
                     self.toast(ToastKind::Error, format!("message: {error}"));
                 }
@@ -1218,7 +1214,6 @@ impl App {
             (Ok(()), Some(SaveIntent::Wizard)) => {
                 if let Some(account) = self.wizard_pending_account.take() {
                     let idx = self.accounts.len();
-                    let account = account;
                     self.config.accounts.push(account.clone());
                     let runtime = AccountRuntime::new(idx, account);
                     self.accounts.push(runtime);
@@ -2232,12 +2227,12 @@ impl App {
     }
 
     fn mutate_envelope(&mut self, key: &MessageKey, mut f: impl FnMut(&mut Envelope)) {
-        if let Some(account) = self.accounts.get_mut(key.account) {
-            if key.folder == "INBOX" {
-                for envelope in &mut account.inbox {
-                    if envelope.uid == key.uid {
-                        f(envelope);
-                    }
+        if let Some(account) = self.accounts.get_mut(key.account)
+            && key.folder == "INBOX"
+        {
+            for envelope in &mut account.inbox {
+                if envelope.uid == key.uid {
+                    f(envelope);
                 }
             }
         }
@@ -2261,28 +2256,27 @@ impl App {
                 f(&mut item.envelope);
             }
         }
-        if let Some(reader) = self.reader.as_mut() {
-            if reader.key == *key {
-                if let Some(message) = reader.message.as_mut() {
-                    f(&mut message.envelope);
-                }
-            }
+        if let Some(reader) = self.reader.as_mut()
+            && reader.key == *key
+            && let Some(message) = reader.message.as_mut()
+        {
+            f(&mut message.envelope);
         }
     }
 
     fn adjust_total(&mut self, account: AccountId, folder: &str, delta: i32) {
-        if let Some(runtime) = self.accounts.get_mut(account) {
-            if let Some(folder) = runtime.folders.iter_mut().find(|f| f.raw_name == folder) {
-                folder.total = (folder.total as i32 + delta).max(0) as u32;
-            }
+        if let Some(runtime) = self.accounts.get_mut(account)
+            && let Some(folder) = runtime.folders.iter_mut().find(|f| f.raw_name == folder)
+        {
+            folder.total = (folder.total as i32 + delta).max(0) as u32;
         }
     }
 
     fn adjust_unread(&mut self, account: AccountId, folder: &str, delta: i32) {
-        if let Some(runtime) = self.accounts.get_mut(account) {
-            if let Some(folder) = runtime.folders.iter_mut().find(|f| f.raw_name == folder) {
-                folder.unread = (folder.unread as i32 + delta).max(0) as u32;
-            }
+        if let Some(runtime) = self.accounts.get_mut(account)
+            && let Some(folder) = runtime.folders.iter_mut().find(|f| f.raw_name == folder)
+        {
+            folder.unread = (folder.unread as i32 + delta).max(0) as u32;
         }
     }
 
@@ -2703,16 +2697,16 @@ impl App {
             list.retain(|envelope| envelope.uid != key.uid);
         }
         self.bodies.remove(key);
-        if let View::Reader(reader_key) = &self.view {
-            if reader_key == key {
-                self.back_to_list();
-            }
+        if let View::Reader(reader_key) = &self.view
+            && reader_key == key
+        {
+            self.back_to_list();
         }
-        if let Some(reader) = &self.reader {
-            if reader.key == *key {
-                self.reader = None;
-                self.view = View::List;
-            }
+        if let Some(reader) = &self.reader
+            && reader.key == *key
+        {
+            self.reader = None;
+            self.view = View::List;
         }
         self.rebuild_unified();
         self.refresh_visible();

@@ -119,12 +119,12 @@ impl ReaderState {
         let mut lines = Vec::new();
         let mut links = Vec::new();
         let mut html_rendered = false;
-        if let Some(html) = message.html.as_deref() {
-            if let Some((html_lines, html_links)) = rich_html_lines(html, width, styles) {
-                lines = html_lines;
-                links = html_links;
-                html_rendered = true;
-            }
+        if let Some(html) = message.html.as_deref()
+            && let Some((html_lines, html_links)) = rich_html_lines(html, width, styles)
+        {
+            lines = html_lines;
+            links = html_links;
+            html_rendered = true;
         }
         if !html_rendered {
             lines = plain_lines(&message.text, width, styles);
@@ -191,7 +191,7 @@ fn text_links(text: &str) -> Vec<LinkEntry> {
     let mut links: Vec<LinkEntry> = Vec::new();
     for token in text.split_whitespace() {
         let candidate = token
-            .trim_start_matches(|ch: char| matches!(ch, '<' | '(' | '[' | '"' | '\''))
+            .trim_start_matches(['<', '(', '[', '"', '\''])
             .trim_end_matches(|ch: char| {
                 matches!(
                     ch,
