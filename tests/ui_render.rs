@@ -984,7 +984,7 @@ async fn reader_link_picker_fuzzy_filters_and_closes() {
     };
     let mut message = parsed(2, "Second seeded subject");
     message.html = Some(
-        r#"<p><a href="https://example.com/alpha">Alpha</a> and <a href="https://rust-lang.org">Rust</a></p>"#
+        r#"<p><a href="https://example.com/alpha">Alpha</a> and <a href="https://rust-lang.org">Rust homepage</a></p>"#
             .to_string(),
     );
     app.bodies.insert(key, message);
@@ -994,10 +994,27 @@ async fn reader_link_picker_fuzzy_filters_and_closes() {
     assert!(matches!(app.overlay.as_ref(), Some(Overlay::LinkPicker(_))));
     let text = render(&mut app, 120, 40);
     assert!(text.contains("Links (L)"), "{text}");
-    assert!(text.contains("https://example.com/alpha"), "{text}");
+    let border = text
+        .lines()
+        .find(|line| line.contains("Links (L)"))
+        .expect("link picker border");
+    let left = border.find('┌').unwrap();
+    let right = border.rfind('┐').unwrap();
+    assert!(
+        right - left >= 110,
+        "link picker uses nearly the full terminal width: {border:?}"
+    );
+    let alpha = text
+        .lines()
+        .find(|line| line.contains("https://example.com/alpha"))
+        .expect("alpha link row");
+    assert!(
+        alpha.find("Alpha") < alpha.find("https://example.com/alpha"),
+        "link text is shown before its URL: {alpha:?}"
+    );
     assert!(text.contains("https://rust-lang.org"), "{text}");
 
-    for c in "rust".chars() {
+    for c in "homepage".chars() {
         press(&mut app, KeyCode::Char(c));
     }
     let text = render(&mut app, 120, 40);

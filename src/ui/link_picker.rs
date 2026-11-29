@@ -11,18 +11,24 @@ use crate::theme::Styles;
 
 use super::modal::picker_rect;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkEntry {
+    pub label: String,
+    pub url: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct LinkPickerState {
-    pub urls: Vec<String>,
+    pub links: Vec<LinkEntry>,
     pub input: TextField,
     pub matches: Vec<usize>,
     pub selected: usize,
 }
 
 impl LinkPickerState {
-    pub fn new(urls: Vec<String>) -> Self {
+    pub fn new(links: Vec<LinkEntry>) -> Self {
         let mut state = Self {
-            urls,
+            links,
             input: TextField::new(String::new()),
             matches: Vec::new(),
             selected: 0,
@@ -34,15 +40,16 @@ impl LinkPickerState {
     pub fn refilter(&mut self) {
         let query = self.input.value.trim();
         if query.is_empty() {
-            self.matches = (0..self.urls.len()).collect();
+            self.matches = (0..self.links.len()).collect();
         } else {
             let matcher = SkimMatcherV2::default().ignore_case();
             let mut scored: Vec<(i64, usize)> = self
-                .urls
+                .links
                 .iter()
                 .enumerate()
-                .filter_map(|(index, url)| {
-                    fuzzy_score(&matcher, url, query).map(|score| (score, index))
+                .filter_map(|(index, link)| {
+                    let haystack = format!("{} {}", link.label, link.url);
+                    fuzzy_score(&matcher, &haystack, query).map(|score| (score, index))
                 })
                 .collect();
             scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
@@ -67,13 +74,15 @@ impl LinkPickerState {
     pub fn selected_url(&self) -> Option<String> {
         self.matches
             .get(self.selected)
-            .and_then(|index| self.urls.get(*index))
-            .cloned()
+            .and_then(|index| self.links.get(*index))
+            .map(|link| link.url.clone())
     }
 }
 
 pub fn render(state: &LinkPickerState, frame: &mut Frame, area: Rect, styles: &Styles) {
-    let rect = picker_rect(area);
+    let mut rect = picker_rect(area);
+    rect.width = area.width.saturating_sub(4);
+    rect.x = area.x + area.width.saturating_sub(rect.width) / 2;
     frame.render_widget(Clear, rect);
     let block = Block::bordered()
         .border_style(styles.border_focused)
@@ -116,7 +125,7 @@ pub fn render(state: &LinkPickerState, frame: &mut Frame, area: Rect, styles: &S
     let mut lines = Vec::new();
     if state.matches.is_empty() {
         lines.push(Line::from(Span::styled(
-            if state.urls.is_empty() {
+            if state.links.is_empty() {
                 "No links in this message"
             } else {
                 "No matching links"
@@ -125,23 +134,38 @@ pub fn render(state: &LinkPickerState, frame: &mut Frame, area: Rect, styles: &S
         )));
     }
     for (position, index) in state.matches.iter().enumerate().skip(start).take(height) {
-        let Some(url) = state.urls.get(*index) else {
+        let Some(link) = state.links.get(*index) else {
             continue;
         };
         let selected = position == state.selected;
-        let url_style = if selected {
+        let label_style = if selected {
             styles.active_selected
         } else {
             styles
                 .info
                 .add_modifier(ratatui::style::Modifier::UNDERLINED)
         };
+        let url_style = if selected {
+            styles.active_selected
+        } else {
+            styles.muted
+        };
         let mut spans = vec![
-            Span::styled("  ", if selected { url_style } else { styles.muted }),
-            Span::styled(url.clone(), url_style),
+            Span::styled("  ", if selected { label_style } else { styles.muted }),
+            Span::styled(link.label.clone(), label_style),
         ];
+        if link.label != link.url {
+            spans.push(Span::styled("  ", url_style));
+            spans.push(Span::styled(link.url.clone(), url_style));
+        }
+        let used = 2
+            + link.label.chars().count()
+            + if link.label != link.url {
+                2 + link.url.chars().count()
+            } else {
+                0
+            };
         if selected {
-            let used = 2 + url.chars().count();
             let padding = (list_area.width as usize).saturating_sub(used);
             spans.push(Span::styled(" ".repeat(padding), styles.active_selected));
         }

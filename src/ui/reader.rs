@@ -8,6 +8,7 @@ use ratatui::widgets::{Block, Paragraph};
 use crate::app::{App, ReaderState};
 use crate::mail::ParsedMessage;
 use crate::theme::Styles;
+use crate::ui::link_picker::LinkEntry;
 
 impl ReaderState {
     pub fn new(key: crate::mail::MessageKey) -> Self {
@@ -53,7 +54,7 @@ impl ReaderState {
             lines = plain_lines(&message.text, width, styles);
         }
         for link in text_links(&message.text) {
-            if !links.contains(&link) {
+            if !links.iter().any(|existing| existing.url == link.url) {
                 links.push(link);
             }
         }
@@ -64,11 +65,18 @@ impl ReaderState {
                 "LINKS",
                 styles.accent.add_modifier(Modifier::BOLD),
             )));
-            for (index, url) in links.iter().enumerate() {
-                lines.push(Line::from(vec![
+            for (index, link) in links.iter().enumerate() {
+                let mut spans = vec![
                     Span::styled(format!("[{}] ", index + 1), styles.muted),
-                    Span::styled(url.clone(), styles.info.add_modifier(Modifier::UNDERLINED)),
-                ]));
+                    Span::styled(
+                        link.label.clone(),
+                        styles.info.add_modifier(Modifier::UNDERLINED),
+                    ),
+                ];
+                if link.label != link.url {
+                    spans.push(Span::styled(format!(" <{}>", link.url), styles.muted));
+                }
+                lines.push(Line::from(spans));
             }
         }
 
@@ -103,8 +111,8 @@ impl ReaderState {
     }
 }
 
-fn text_links(text: &str) -> Vec<String> {
-    let mut links = Vec::new();
+fn text_links(text: &str) -> Vec<LinkEntry> {
+    let mut links: Vec<LinkEntry> = Vec::new();
     for token in text.split_whitespace() {
         let candidate = token
             .trim_start_matches(|ch: char| matches!(ch, '<' | '(' | '[' | '"' | '\''))
@@ -117,9 +125,12 @@ fn text_links(text: &str) -> Vec<String> {
         if (candidate.starts_with("http://")
             || candidate.starts_with("https://")
             || candidate.starts_with("mailto:"))
-            && !links.iter().any(|link| link == candidate)
+            && !links.iter().any(|link| link.url == candidate)
         {
-            links.push(candidate.to_string());
+            links.push(LinkEntry {
+                label: candidate.to_string(),
+                url: candidate.to_string(),
+            });
         }
     }
     links
@@ -148,13 +159,13 @@ fn rich_html_lines(
     html: &str,
     width: usize,
     styles: &Styles,
-) -> Option<(Vec<Line<'static>>, Vec<String>)> {
+) -> Option<(Vec<Line<'static>>, Vec<LinkEntry>)> {
     let rendered = html2text::from_read_rich(html.as_bytes(), width).ok()?;
     if rendered.is_empty() {
         return None;
     }
     let mut lines = Vec::with_capacity(rendered.len());
-    let mut links: Vec<String> = Vec::new();
+    let mut links: Vec<LinkEntry> = Vec::new();
     for tagged in rendered {
         let mut spans = Vec::new();
         for part in tagged.tagged_strings() {
@@ -174,8 +185,20 @@ fn rich_html_lines(
                     }
                     RichAnnotation::Link(url) => {
                         style = styles.accent.add_modifier(Modifier::UNDERLINED);
-                        if !links.contains(url) {
-                            links.push(url.clone());
+                        let label = part.s.trim();
+                        if let Some(link) = links.iter_mut().find(|link| link.url == *url) {
+                            if link.label == link.url && !label.is_empty() {
+                                link.label = label.to_string();
+                            }
+                        } else {
+                            links.push(LinkEntry {
+                                label: if label.is_empty() {
+                                    url.clone()
+                                } else {
+                                    label.to_string()
+                                },
+                                url: url.clone(),
+                            });
                         }
                     }
                     RichAnnotation::Image(_) => {

@@ -129,7 +129,7 @@ pub struct ReaderState {
     pub scroll: u16,
     pub wrap_width: u16,
     pub wrapped: Vec<ratatui::text::Line<'static>>,
-    pub links: Vec<String>,
+    pub links: Vec<crate::ui::link_picker::LinkEntry>,
     pub html_rendered: bool,
 }
 
@@ -1603,6 +1603,7 @@ impl App {
                         if let Some(url) = state.selected_url() {
                             self.open_external_link(url);
                         } else {
+                            self.toast(ToastKind::Warning, "no matching links");
                             self.overlay = Some(Overlay::LinkPicker(state));
                         }
                     }
@@ -2984,19 +2985,31 @@ impl App {
             );
             return;
         }
-        match std::process::Command::new("xdg-open")
+        let mut child = match std::process::Command::new("xdg-open")
             .arg(&url)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
         {
-            Ok(_) => self.toast(ToastKind::Info, "opening link"),
-            Err(error) => self.toast(
-                ToastKind::Error,
-                format!("cannot open link with xdg-open: {error}"),
-            ),
-        }
+            Ok(child) => child,
+            Err(error) => {
+                self.toast(ToastKind::Error, format!("cannot run xdg-open: {error}"));
+                return;
+            }
+        };
+        self.toast(ToastKind::Success, format!("opened link in browser: {url}"));
+        let events = self.events_tx.clone();
+        std::thread::spawn(move || {
+            if let Ok(status) = child.wait()
+                && !status.success()
+            {
+                let _ = events.send(AppEvent::ShowToast {
+                    kind: ToastKind::Error,
+                    text: format!("xdg-open exited with {status}"),
+                });
+            }
+        });
     }
 
     fn open_attachments(&mut self) {
