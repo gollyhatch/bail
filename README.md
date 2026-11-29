@@ -141,6 +141,7 @@ Press `?` in the app for the searchable help.
 | Compose | |
 |---|---|
 | `i` | change sender identity |
+| `s` | edit subject |
 | `t` / `c` / `b` | add a To / Cc / Bcc recipient |
 | `a` | attach file |
 | `j` / `k` | select a recipient or attachment |

@@ -99,6 +99,7 @@ const SECTIONS: &[Section] = &[
         title: "COMPOSE",
         entries: &[
             ("i", "change sender identity"),
+            ("s", "edit subject"),
             ("t", "add a To recipient"),
             ("c", "add a Cc recipient"),
             ("b", "add a Bcc recipient"),

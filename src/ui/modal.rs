@@ -89,9 +89,12 @@ pub fn render_filter_prompt(state: &FilterPrompt, frame: &mut Frame, area: Rect,
     frame.render_widget(Paragraph::new(Line::from(spans)).style(styles.panel), rect);
 }
 
-/// Single-line prompt for adding a To/Cc/Bcc recipient in the compose view.
-pub fn render_recipient_prompt(
-    state: &crate::state::RecipientPrompt,
+/// Single-line prompt at the bottom of the screen (recipient, subject, …).
+fn render_line_prompt(
+    label: String,
+    input: &crate::state::TextField,
+    error: Option<&str>,
+    hint: &str,
     frame: &mut Frame,
     area: Rect,
     styles: &Styles,
@@ -103,12 +106,9 @@ pub fn render_recipient_prompt(
         height: 1,
     };
     super::clear_to_base(frame, rect, styles);
-    let mut spans = vec![Span::styled(
-        format!(" {} recipient: ", state.kind.title()),
-        styles.accent,
-    )];
-    let cursor = state.input.cursor.min(state.input.value.len());
-    let (before, after) = state.input.value.split_at(cursor);
+    let mut spans = vec![Span::styled(label, styles.accent)];
+    let cursor = input.cursor.min(input.value.len());
+    let (before, after) = input.value.split_at(cursor);
     spans.push(Span::styled(before.to_string(), styles.text));
     let mut chars = after.chars();
     if let Some(ch) = chars.next() {
@@ -124,11 +124,47 @@ pub fn render_recipient_prompt(
         ));
     }
     spans.push(Span::raw("   "));
-    match &state.error {
-        Some(error) => spans.push(Span::styled(error.clone(), styles.error)),
-        None => super::hints::push_spans(&mut spans, "Enter add · Esc cancel", styles),
+    match error {
+        Some(error) => spans.push(Span::styled(error.to_string(), styles.error)),
+        None => super::hints::push_spans(&mut spans, hint, styles),
     }
     frame.render_widget(Paragraph::new(Line::from(spans)).style(styles.panel), rect);
+}
+
+/// Single-line prompt for adding a To/Cc/Bcc recipient in the compose view.
+pub fn render_recipient_prompt(
+    state: &crate::state::RecipientPrompt,
+    frame: &mut Frame,
+    area: Rect,
+    styles: &Styles,
+) {
+    render_line_prompt(
+        format!(" {} recipient: ", state.kind.title()),
+        &state.input,
+        state.error.as_deref(),
+        "Enter add · Esc cancel",
+        frame,
+        area,
+        styles,
+    );
+}
+
+/// Single-line prompt for editing the compose subject.
+pub fn render_subject_prompt(
+    state: &crate::state::SubjectPrompt,
+    frame: &mut Frame,
+    area: Rect,
+    styles: &Styles,
+) {
+    render_line_prompt(
+        " Subject: ".to_string(),
+        &state.input,
+        state.error.as_deref(),
+        "Enter apply · Esc cancel",
+        frame,
+        area,
+        styles,
+    );
 }
 
 pub fn render_confirm(state: &ConfirmState, frame: &mut Frame, area: Rect, styles: &Styles) {

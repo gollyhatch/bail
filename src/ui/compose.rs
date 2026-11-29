@@ -408,7 +408,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     frame.render_widget(
         Paragraph::new(vec![
             super::hints::line(
-                "i identity · t add to · c add cc · b add bcc · a attach",
+                "i identity · s subject · t add to · c add cc · b add bcc · a attach",
                 &styles,
             ),
             super::hints::line(

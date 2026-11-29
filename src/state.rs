@@ -93,6 +93,12 @@ pub struct RecipientPrompt {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct SubjectPrompt {
+    pub input: TextField,
+    pub error: Option<String>,
+}
+
 #[derive(Debug)]
 pub enum Overlay {
     FolderPalette(crate::ui::folder_palette::FolderPaletteState),
@@ -107,6 +113,7 @@ pub enum Overlay {
     Confirm(ConfirmState),
     Password(PasswordPrompt),
     Recipient(RecipientPrompt),
+    Subject(SubjectPrompt),
     AttachmentPicker(AttachmentPickerState),
     AttachmentPath(crate::ui::attachment_prompt::AttachmentPathState),
 }

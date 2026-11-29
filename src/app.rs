@@ -2025,6 +2025,19 @@ impl App {
                     self.overlay = Some(Overlay::Recipient(state));
                 }
             },
+            Overlay::Subject(mut state) => match keys::text_prompt_action(&key) {
+                Action::Confirm => {
+                    if let Some(compose) = self.compose.as_mut() {
+                        compose.subject = TextField::new(state.input.value.trim().to_string());
+                        compose.error = None;
+                    }
+                }
+                Action::CancelOverlay => {}
+                action => {
+                    let _ = ui::compose::edit_field(&mut state.input, action);
+                    self.overlay = Some(Overlay::Subject(state));
+                }
+            },
             Overlay::AttachmentPicker(mut state) => match keys::attachment_action(&key) {
                 Action::MoveDown => {
                     if !state.names.is_empty() {
@@ -3388,6 +3401,14 @@ impl App {
             self.overlay = Some(Overlay::AttachmentPath(
                 crate::ui::attachment_prompt::AttachmentPathState::new(),
             ));
+            return;
+        }
+        if !ctrl && key.code == KeyCode::Char('s') {
+            let input = TextField::new(compose.subject.value.clone());
+            self.overlay = Some(Overlay::Subject(crate::state::SubjectPrompt {
+                input,
+                error: None,
+            }));
             return;
         }
         if !ctrl && let KeyCode::Char(kind @ ('t' | 'c' | 'b')) = key.code {

@@ -584,6 +584,52 @@ async fn opens_reader_with_headers_and_attachments() {
 }
 
 #[tokio::test]
+async fn compose_edit_subject_with_s() {
+    use bail::state::Overlay;
+
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('s'));
+    assert!(
+        matches!(app.overlay.as_ref(), Some(Overlay::Subject(_))),
+        "s opens the subject prompt"
+    );
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Subject:"), "{text}");
+    for c in "Hello there".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert!(app.overlay.is_none(), "Enter applies and closes the prompt");
+    assert_eq!(app.compose.as_ref().unwrap().subject.value, "Hello there");
+    let text = render(&mut app, 120, 40);
+    let row = text
+        .lines()
+        .find(|line| line.contains("Subject"))
+        .expect("subject row");
+    assert!(row.contains("Hello there"), "{text}");
+
+    press(&mut app, KeyCode::Char('s'));
+    match app.overlay.as_ref() {
+        Some(Overlay::Subject(state)) => {
+            assert_eq!(state.input.value, "Hello there", "prompt is prefilled")
+        }
+        other => panic!("expected the subject prompt, got {other:?}"),
+    }
+    ctrl(&mut app, 'u');
+    for c in "discarded".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+    assert_eq!(
+        app.compose.as_ref().unwrap().subject.value,
+        "Hello there",
+        "Esc keeps the previous subject"
+    );
+}
+
+#[tokio::test]
 async fn compose_recipient_editor_adds_to_cc_and_bcc() {
     use bail::state::Overlay;
 
