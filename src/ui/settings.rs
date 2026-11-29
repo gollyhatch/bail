@@ -5,7 +5,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 
 use crate::config::{AccountConfig, Identity, IncomingProtocol, Security};
 use crate::keys;
@@ -626,8 +626,8 @@ fn simple_line(
 
 pub fn render(state: &mut AccountSettingsState, frame: &mut Frame, area: Rect, styles: &Styles) {
     let rect = dialog_rect(area);
-    frame.render_widget(Clear, rect);
-    let block = Block::bordered()
+    super::clear_to_base(frame, rect, styles);
+    let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
         .title(Span::styled(" Account settings ", styles.accent));
     let inner = block.inner(rect);

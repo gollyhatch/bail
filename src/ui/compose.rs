@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 
 use crate::app::App;
 use crate::config::Identity;
@@ -134,12 +134,12 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
                 name: "(no identity)".to_string(),
                 email: String::new(),
             });
-    let block = Block::bordered()
+    let block = super::rounded_block(Block::bordered())
         .style(styles.base)
         .border_style(styles.border_focused)
         .title(Span::styled(" Compose ", styles.accent));
     let inner = block.inner(rect);
-    frame.render_widget(Clear, rect);
+    super::clear_to_base(frame, rect, &styles);
     frame.render_widget(block, rect);
 
     let [body_area, footer_area] =

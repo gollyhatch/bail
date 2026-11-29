@@ -20,6 +20,7 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use crate::app::App;
 use crate::state::{Overlay, View};
+use crate::theme::Styles;
 
 pub fn render(app: &mut App, frame: &mut Frame) {
     let area = frame.area();
@@ -37,6 +38,9 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         );
         return;
     }
+    // Paint the whole screen with the theme base so no cell falls back to the
+    // terminal default (modal interiors, compose footer, gaps).
+    frame.render_widget(Paragraph::new("").style(app.theme.styles.base), area);
     let [header, body, status] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -63,6 +67,23 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     }
     render_toasts(app, frame, area, status);
     render_overlay(app, frame, area);
+}
+
+/// Erase a region to the theme base canvas instead of the terminal default.
+///
+/// `Clear` resets cells to the terminal default style; anything drawn afterwards
+/// that omits a background (list rows, modal interiors) would then show through
+/// as a default-colored patch. Repainting `styles.base` keeps one canvas.
+pub(crate) fn clear_to_base(frame: &mut Frame, area: Rect, styles: &Styles) {
+    frame.render_widget(Clear, area);
+    frame.buffer_mut().set_style(area, styles.base);
+}
+
+/// Apply the shared rounded border to a panel block.
+pub(crate) fn rounded_block(
+    block: ratatui::widgets::Block<'static>,
+) -> ratatui::widgets::Block<'static> {
+    block.border_type(ratatui::widgets::BorderType::Rounded)
 }
 
 pub(crate) fn unified_counts(app: &App) -> (u32, u32) {
@@ -165,6 +186,12 @@ fn render_header(app: &App, frame: &mut Frame, area: Rect) {
     let styles = &app.theme.styles;
     let title = header_title(app);
     let mut spans = Vec::new();
+    spans.push(Span::styled(" ", styles.panel));
+    spans.push(Span::styled(
+        "bail",
+        styles.accent.add_modifier(Modifier::BOLD),
+    ));
+    spans.push(Span::raw("  "));
     if let Some(kind) = header_kind(app) {
         spans.push(Span::styled(
             format!("{} ", icons::folder_icon(kind)),
@@ -179,7 +206,7 @@ fn render_header(app: &App, frame: &mut Frame, area: Rect) {
             styles.accent.add_modifier(Modifier::BOLD),
         ));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    frame.render_widget(Paragraph::new(Line::from(spans)).style(styles.panel), area);
 
     let mut right: Vec<Span> = Vec::new();
     if app.accounts.iter().any(|a| a.syncing) {
@@ -220,7 +247,7 @@ fn render_header(app: &App, frame: &mut Frame, area: Rect) {
             width,
             height: 1,
         };
-        frame.render_widget(Paragraph::new(Line::from(right)), rect);
+        frame.render_widget(Paragraph::new(Line::from(right)).style(styles.panel), rect);
     }
 }
 
@@ -235,6 +262,7 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
         }
     };
     let mut spans = Vec::new();
+    spans.push(Span::styled(" ", styles.panel));
     if !app.filter.is_empty() {
         spans.push(Span::styled(
             format!("filter: {} · ", app.filter),
@@ -255,7 +283,7 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
             styles.warning,
         ));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    frame.render_widget(Paragraph::new(Line::from(spans)).style(styles.panel), area);
 }
 
 fn render_toasts(app: &App, frame: &mut Frame, area: Rect, status: Rect) {
@@ -276,8 +304,8 @@ fn render_toasts(app: &App, frame: &mut Frame, area: Rect, status: Rect) {
         .map(|toast| toast.text.chars().count())
         .max()
         .unwrap_or(0)
-        .min(area.width.saturating_sub(4) as usize) as u16
-        + 2;
+        .min(area.width.saturating_sub(6) as usize) as u16
+        + 4;
     let height = active.len() as u16;
     let rect = Rect {
         x: area.right().saturating_sub(width + 1),
@@ -285,14 +313,15 @@ fn render_toasts(app: &App, frame: &mut Frame, area: Rect, status: Rect) {
         width,
         height,
     };
-    frame.render_widget(Clear, rect);
+    clear_to_base(frame, rect, &app.theme.styles);
     let lines: Vec<Line> = active
         .iter()
         .map(|toast| {
-            Line::from(Span::styled(
-                toast.text.clone(),
-                app.theme.styles.toast(toast.kind),
-            ))
+            let style = app.theme.styles.toast(toast.kind);
+            Line::from(vec![
+                Span::styled("▎ ", style),
+                Span::styled(toast.text.clone(), style),
+            ])
         })
         .collect();
     frame.render_widget(Paragraph::new(lines).style(app.theme.styles.panel), rect);

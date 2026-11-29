@@ -3,7 +3,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 
 use crate::filter::fuzzy_score;
 use crate::mail::{FolderKind, MessageKey};
@@ -98,13 +98,13 @@ impl FolderPaletteState {
 
 pub fn render(state: &FolderPaletteState, frame: &mut Frame, area: Rect, styles: &Styles) {
     let rect = picker_rect(area);
-    frame.render_widget(Clear, rect);
+    super::clear_to_base(frame, rect, styles);
     let title = if state.move_keys.is_empty() {
         " Folders (Ctrl+K) "
     } else {
         " Move to folder "
     };
-    let block = Block::bordered()
+    let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
         .title(Span::styled(title, styles.accent));
     let inner = block.inner(rect);

@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 
 use crate::state::TextField;
 use crate::theme::Styles;
@@ -198,8 +198,8 @@ pub fn render(
     styles: &Styles,
 ) {
     let rect = centered_rect(100, 24, area);
-    frame.render_widget(Clear, rect);
-    let block = Block::bordered()
+    super::clear_to_base(frame, rect, styles);
+    let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
         .title(Span::styled(" Attach files ", styles.accent));
     let inner = block.inner(rect);

@@ -3,7 +3,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, List, ListItem, Paragraph};
+use ratatui::widgets::{Block, List, ListItem, Paragraph};
 
 use crate::app::App;
 use crate::mail::Envelope;
@@ -69,25 +69,44 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     let content_width = area.width.saturating_sub(h_margin * 2);
 
     if visible.is_empty() {
-        let text = if let Some((account, _)) = &app.selected_folder {
+        let (icon, text, hint) = if let Some((account, _)) = &app.selected_folder {
             match &app.accounts.get(*account).map(|a| &a.status) {
-                Some(crate::app::AccountStatus::Error(err)) => err.clone(),
-                Some(crate::app::AccountStatus::Connecting) => "Loading…".to_string(),
-                _ => "No messages".to_string(),
+                Some(crate::app::AccountStatus::Error(err)) => ("!", err.clone(), "Ctrl+R retry"),
+                Some(crate::app::AccountStatus::Connecting) => {
+                    ("◌", "Loading…".to_string(), "Please wait")
+                }
+                _ => ("✉", "No messages".to_string(), "Ctrl+R refresh"),
             }
         } else if app.accounts.is_empty() {
-            "No accounts configured. Press A to add one.".to_string()
+            (
+                "✉",
+                "No accounts configured".to_string(),
+                "Press A to add one",
+            )
         } else if !app.filter.is_empty() {
-            "No matching messages".to_string()
+            (
+                "⌕",
+                "No matching messages".to_string(),
+                "Press Esc to clear the filter",
+            )
         } else {
-            "No messages".to_string()
+            ("✉", "No messages".to_string(), "Ctrl+R refresh")
         };
-        frame.render_widget(
-            Paragraph::new(text)
-                .style(styles.muted)
-                .alignment(Alignment::Center),
-            area,
-        );
+        let lines = vec![
+            Line::from(Span::styled(
+                icon,
+                styles.accent.add_modifier(Modifier::BOLD),
+            )),
+            Line::from(Span::styled(text, styles.muted)),
+            Line::from(Span::styled(hint, styles.muted)),
+        ];
+        let height = 3.min(area.height);
+        let centered = Rect {
+            y: area.y + area.height.saturating_sub(height) / 2,
+            height,
+            ..area
+        };
+        frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), centered);
         return;
     }
 
@@ -248,7 +267,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     let mut sticky_label: Option<&'static str> = None;
     for attempt in 0..2 {
         if attempt > 0 {
-            frame.render_widget(Clear, area);
+            super::clear_to_base(frame, area, &styles);
         }
         let list = List::new(items.clone());
         frame.render_stateful_widget(list, list_area, &mut app.list);
@@ -308,7 +327,7 @@ fn render_bar(
         width: screen.width,
         height: 1,
     };
-    frame.render_widget(Clear, bar_area);
+    super::clear_to_base(frame, bar_area, &styles);
     frame.render_widget(Block::default().style(styles.date_bar), bar_area);
     let line = Line::from(vec![
         Span::styled(" ".repeat(indent as usize), styles.date_bar),

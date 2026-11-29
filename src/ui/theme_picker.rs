@@ -3,7 +3,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::state::TextField;
 use crate::theme::{AppTheme, Styles};
@@ -258,8 +258,8 @@ fn render_preview(state: &ThemePickerState, frame: &mut Frame, area: Rect, style
 
 pub fn render(state: &ThemePickerState, frame: &mut Frame, area: Rect, styles: &Styles) {
     let rect = dialog_rect(area);
-    frame.render_widget(Clear, rect);
-    let block = Block::bordered()
+    super::clear_to_base(frame, rect, styles);
+    let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
         .title(Span::styled(" themes ", styles.accent));
     let inner = block.inner(rect);

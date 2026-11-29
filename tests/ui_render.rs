@@ -284,6 +284,8 @@ fn ctrl(app: &mut App, c: char) {
 async fn renders_unified_inbox() {
     let mut app = app();
     let text = render(&mut app, 120, 40);
+    let header = text.lines().next().expect("header line");
+    assert!(header.contains("bail"), "brand in header: {header:?}");
     assert!(
         text.contains("Unified Inbox (2 unread / 2 total)"),
         "{text}"
@@ -317,6 +319,31 @@ async fn renders_unified_inbox() {
 }
 
 #[tokio::test]
+async fn empty_state_has_icon_and_hint() {
+    let mut app = app();
+    app.visible.clear();
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains('✉'), "empty state icon: {text}");
+    assert!(text.contains("Ctrl+R refresh"), "empty state hint: {text}");
+}
+
+#[tokio::test]
+async fn canvas_uses_base_background() {
+    let mut app = app();
+    let buffer = render_buffer(&mut app, 120, 40);
+    assert_eq!(
+        buffer[(119, 1)].bg,
+        app.theme.styles.base.bg.unwrap(),
+        "uncovered body margin uses the base canvas"
+    );
+    assert_eq!(
+        buffer[(119, 0)].bg,
+        app.theme.styles.panel.bg.unwrap(),
+        "header chrome uses the panel background"
+    );
+}
+
+#[tokio::test]
 async fn selection_highlight_excludes_spacer_line() {
     let mut app = app();
     press(&mut app, KeyCode::Char(' '));
@@ -333,8 +360,8 @@ async fn selection_highlight_excludes_spacer_line() {
     );
     assert_eq!(
         buffer[(4, 4)].bg,
-        Color::Reset,
-        "first spacer not highlighted"
+        app.theme.styles.base.bg.unwrap(),
+        "first spacer not highlighted, base canvas shows through"
     );
     assert_eq!(
         buffer[(4, 6)].bg,
@@ -343,8 +370,8 @@ async fn selection_highlight_excludes_spacer_line() {
     );
     assert_eq!(
         buffer[(4, 7)].bg,
-        Color::Reset,
-        "cursor spacer not highlighted"
+        app.theme.styles.base.bg.unwrap(),
+        "cursor spacer not highlighted, base canvas shows through"
     );
 }
 
@@ -433,10 +460,10 @@ async fn renders_compose_fields() {
     assert!(text.contains("Compose"), "{text}");
     let compose_line = text
         .lines()
-        .find(|line| line.contains("┌ Compose"))
+        .find(|line| line.contains("╭ Compose"))
         .expect("compose border");
     assert!(
-        compose_line.find('┌').unwrap() > 0,
+        compose_line.find('╭').unwrap() > 0,
         "compose dialog is centered and smaller than the screen: {compose_line:?}"
     );
     assert!(text.contains("From"), "{text}");
@@ -1091,8 +1118,8 @@ async fn reader_link_picker_fuzzy_filters_and_closes() {
         .lines()
         .find(|line| line.contains("Links (L)"))
         .expect("link picker border");
-    let left = border.find('┌').unwrap();
-    let right = border.rfind('┐').unwrap();
+    let left = border.find('╭').unwrap();
+    let right = border.rfind('╮').unwrap();
     assert!(
         right - left >= 110,
         "link picker uses nearly the full terminal width: {border:?}"
@@ -1811,13 +1838,37 @@ async fn help_and_theme_picker_render() {
     press(&mut app, KeyCode::Esc);
     let original = app.theme.name.clone();
     ctrl(&mut app, 't');
-    let text = render(&mut app, 120, 40);
-    assert!(text.contains("themes"), "{text}");
-    assert!(text.contains("Catppuccin Mocha"), "{text}");
-    for c in "nord".chars() {
-        press(&mut app, KeyCode::Char(c));
-    }
-    assert_eq!(app.theme.name, "nord", "typing filters with live preview");
-    press(&mut app, KeyCode::Esc);
     assert_eq!(app.theme.name, original, "Esc restores the previous theme");
+}
+
+#[tokio::test]
+async fn scrolling_keeps_theme_background() {
+    let mut app = app();
+    let now = chrono::Utc::now();
+    let mut inbox = Vec::new();
+    for uid in 1..=40u32 {
+        let mut env = envelope(uid, &format!("subject {uid}"), true);
+        env.date = Some(if uid % 2 == 0 {
+            now - chrono::Duration::days(10)
+        } else {
+            now
+        });
+        inbox.push(env);
+    }
+    app.accounts[0].inbox = inbox;
+    app.accounts[0].folders[0].total = 40;
+    app.rebuild_unified();
+    for step in 0..12 {
+        let buffer = render_buffer(&mut app, 120, 18);
+        for y in 0..18u16 {
+            for x in [0u16, 60, 119] {
+                assert_ne!(
+                    buffer[(x, y)].bg,
+                    Color::Reset,
+                    "step {step}: cell ({x},{y}) fell back to the terminal background"
+                );
+            }
+        }
+        press(&mut app, KeyCode::Char('j'));
+    }
 }

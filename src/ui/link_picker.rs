@@ -3,7 +3,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 
 use crate::filter::fuzzy_score;
 use crate::state::TextField;
@@ -83,8 +83,8 @@ pub fn render(state: &LinkPickerState, frame: &mut Frame, area: Rect, styles: &S
     let mut rect = picker_rect(area);
     rect.width = area.width.saturating_sub(4);
     rect.x = area.x + area.width.saturating_sub(rect.width) / 2;
-    frame.render_widget(Clear, rect);
-    let block = Block::bordered()
+    super::clear_to_base(frame, rect, styles);
+    let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
         .title(Span::styled(" Links (L) ", styles.accent));
     let inner = block.inner(rect);

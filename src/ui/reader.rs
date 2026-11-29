@@ -312,7 +312,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         Some(subject) => format!(" Reading: {subject} "),
         None => " Reading ".to_string(),
     };
-    let block = Block::bordered()
+    let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
         .title(Span::styled(title, styles.accent));
     let inner = block.inner(area);

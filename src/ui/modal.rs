@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Paragraph};
 
 use crate::state::{AttachmentPickerState, ConfirmState, FilterPrompt, PasswordPrompt};
 use crate::theme::Styles;
@@ -34,6 +34,7 @@ fn centered_percent(max_width: u16, max_height: u16, area: Rect, pct_w: u16, pct
 
 fn block_for<'a>(title: &str, styles: &Styles) -> Block<'a> {
     Block::bordered()
+        .border_type(BorderType::Rounded)
         .border_style(styles.border_focused)
         .title(Span::styled(format!(" {title} "), styles.accent))
 }
@@ -65,7 +66,7 @@ pub fn render_filter_prompt(state: &FilterPrompt, frame: &mut Frame, area: Rect,
         width: area.width,
         height: 1,
     };
-    frame.render_widget(Clear, rect);
+    super::clear_to_base(frame, rect, styles);
     let mut spans = vec![Span::styled(" Filter: ", styles.accent)];
     let cursor = state.input.cursor.min(state.input.value.len());
     let (before, after) = state.input.value.split_at(cursor);
@@ -90,7 +91,7 @@ pub fn render_filter_prompt(state: &FilterPrompt, frame: &mut Frame, area: Rect,
 
 pub fn render_confirm(state: &ConfirmState, frame: &mut Frame, area: Rect, styles: &Styles) {
     let rect = centered_percent(60, 7, area, 80, 80);
-    frame.render_widget(Clear, rect);
+    super::clear_to_base(frame, rect, styles);
     let block = block_for("Confirm", styles);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
@@ -116,7 +117,7 @@ pub fn render_password(
     styles: &Styles,
 ) {
     let rect = centered_percent(60, 5, area, 80, 80);
-    frame.render_widget(Clear, rect);
+    super::clear_to_base(frame, rect, styles);
     let block = block_for("Password required", styles);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
@@ -143,7 +144,7 @@ pub fn render_attachment_picker(
     styles: &Styles,
 ) {
     let rect = picker_rect(area);
-    frame.render_widget(Clear, rect);
+    super::clear_to_base(frame, rect, styles);
     let block = block_for("Save attachment", styles);
     let inner = block.inner(rect);
     frame.render_widget(block, rect);

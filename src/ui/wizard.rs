@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 
 use crate::config::{
     AccountConfig, Identity, IncomingConfig, IncomingProtocol, OutgoingConfig, Security,
@@ -559,7 +559,7 @@ fn source_label(source: DiscoverySource) -> &'static str {
 
 pub fn render(state: &WizardState, frame: &mut Frame, area: Rect, styles: &Styles) {
     let rect = centered_rect(100, 34, area);
-    frame.render_widget(Clear, rect);
+    super::clear_to_base(frame, rect, styles);
     let title = match state.step {
         WizardStep::Credentials => " Add account · credentials ",
         WizardStep::Candidates => " Add account · choose configuration ",
@@ -567,7 +567,7 @@ pub fn render(state: &WizardState, frame: &mut Frame, area: Rect, styles: &Style
         WizardStep::Testing => " Add account · test connection ",
         WizardStep::Done => " Add account ",
     };
-    let block = Block::bordered()
+    let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
         .title(Span::styled(title, styles.accent));
     let inner = block.inner(rect);

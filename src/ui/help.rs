@@ -3,7 +3,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 
 use crate::filter::fuzzy_score;
 use crate::state::HelpState;
@@ -267,8 +267,8 @@ pub fn render(state: &mut HelpState, frame: &mut Frame, area: Rect, styles: &Sty
         width,
         height,
     };
-    frame.render_widget(Clear, rect);
-    let block = Block::bordered()
+    super::clear_to_base(frame, rect, styles);
+    let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
         .title(Span::styled(" Help ", styles.accent));
     let inner = block.inner(rect);
