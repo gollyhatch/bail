@@ -118,6 +118,19 @@ impl ComposeState {
     }
 }
 
+/// One labelled header line in the compose summary (`From`, `To`, `Subject`, …).
+fn header_row(
+    label: &str,
+    value: &str,
+    value_style: ratatui::style::Style,
+    styles: &crate::theme::Styles,
+) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(format!("{label:<9}"), styles.muted),
+        Span::styled(value.to_string(), value_style),
+    ])
+}
+
 pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     let styles = app.theme.styles;
     let Some(compose) = app.compose.as_ref() else {
@@ -148,21 +161,50 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
 
     let [body_area, footer_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+    let recipients = compose.to.value.trim();
+    let (recipients, recipients_style) = if recipients.is_empty() {
+        ("(no recipient)".to_string(), styles.muted)
+    } else {
+        (recipients.to_string(), styles.text)
+    };
+    let subject = compose.subject.value.trim();
+    let (subject, subject_style) = if subject.is_empty() {
+        ("(no subject)".to_string(), styles.muted)
+    } else {
+        (subject.to_string(), styles.text)
+    };
     let mut lines = vec![
         Line::default(),
-        Line::from(vec![
-            Span::styled("From     ", styles.muted),
-            Span::styled(
-                format!("{} <{}>", identity.name, identity.email),
-                styles.text.add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::default(),
-        Line::from(Span::styled(
-            "Attachments",
-            styles.accent.add_modifier(Modifier::BOLD),
-        )),
+        header_row(
+            "From",
+            &format!("{} <{}>", identity.name, identity.email),
+            styles.text.add_modifier(Modifier::BOLD),
+            &styles,
+        ),
+        header_row("To", &recipients, recipients_style, &styles),
     ];
+    if !compose.cc.value.trim().is_empty() {
+        lines.push(header_row(
+            "Cc",
+            compose.cc.value.trim(),
+            styles.text,
+            &styles,
+        ));
+    }
+    if !compose.bcc.value.trim().is_empty() {
+        lines.push(header_row(
+            "Bcc",
+            compose.bcc.value.trim(),
+            styles.text,
+            &styles,
+        ));
+    }
+    lines.push(header_row("Subject", &subject, subject_style, &styles));
+    lines.push(Line::default());
+    lines.push(Line::from(Span::styled(
+        "Attachments",
+        styles.accent.add_modifier(Modifier::BOLD),
+    )));
     if compose.attachments.is_empty() {
         lines.push(Line::from(Span::styled("  (none)   a add", styles.muted)));
     } else {
@@ -223,23 +265,6 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
         for line in signature.lines() {
             lines.push(Line::from(Span::styled(format!("  {line}"), styles.muted)));
         }
-    }
-    let recipients = crate::state::split_recipients(&compose.to.value).len()
-        + crate::state::split_recipients(&compose.cc.value).len()
-        + crate::state::split_recipients(&compose.bcc.value).len();
-    if recipients > 0 || !compose.subject.value.is_empty() {
-        lines.push(Line::from(Span::styled(
-            format!(
-                "{} recipient(s) · {}",
-                recipients,
-                if compose.subject.value.is_empty() {
-                    "(no subject)"
-                } else {
-                    &compose.subject.value
-                }
-            ),
-            styles.muted,
-        )));
     }
     if let Some(error) = &compose.error {
         lines.push(Line::default());

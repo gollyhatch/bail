@@ -368,8 +368,27 @@ async fn compose_command_prefills_recipients_and_subject() {
     assert_eq!(compose.to.value, "one@example.org, two@example.org");
     assert_eq!(compose.subject.value, "Hello there");
     let text = render(&mut app, 120, 40);
-    assert!(text.contains("Hello there"), "{text}");
-    assert!(text.contains("2 recipient(s)"), "{text}");
+    let to_row = text
+        .lines()
+        .find(|line| line.contains("one@example.org"))
+        .expect("recipient row");
+    assert!(to_row.contains("two@example.org"), "{text}");
+    assert!(
+        !to_row.contains("Hello there"),
+        "the subject is not in the recipient row: {text}"
+    );
+    let subject_row = text
+        .lines()
+        .find(|line| line.contains("Hello there"))
+        .expect("subject row");
+    assert!(
+        subject_row.contains("Subject"),
+        "the subject has its own labelled row: {text}"
+    );
+    assert!(
+        !subject_row.contains("one@example.org"),
+        "the subject is not a recipient: {text}"
+    );
 }
 
 #[tokio::test]
@@ -580,6 +599,16 @@ async fn renders_compose_fields() {
     );
     assert!(text.contains("From"), "{text}");
     assert!(text.contains("Attachments"), "{text}");
+    let to_row = text
+        .lines()
+        .find(|line| line.contains("(no recipient)"))
+        .expect("recipient row");
+    assert!(to_row.contains("To"), "{text}");
+    let subject_row = text
+        .lines()
+        .find(|line| line.contains("Subject"))
+        .expect("subject row");
+    assert!(subject_row.contains("(no subject)"), "{text}");
     assert!(text.contains("edit message in external editor"), "{text}");
     assert!(text.contains("Ctrl+S send"), "{text}");
     let footer = text
