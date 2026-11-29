@@ -239,7 +239,7 @@ fn render_status(app: &App, frame: &mut Frame, area: Rect) {
                 }
                 _ => "Enter commit · Esc revert · Ctrl+S send · Ctrl+E external",
             },
-            _ => "j/k field · Enter edit · Ctrl+S send · Ctrl+E external · Esc/q leave",
+            _ => "j/k field · Enter edit · A attach · Ctrl+S send · Ctrl+E external · Esc/q leave",
         },
     };
     let mut spans = Vec::new();

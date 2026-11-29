@@ -2931,16 +2931,6 @@ impl App {
             self.pending_external_edit = true;
             return;
         }
-        if ctrl && key.code == KeyCode::Char('s') {
-            self.send_compose();
-            return;
-        }
-        if ctrl && key.code == KeyCode::Char('o') {
-            self.overlay = Some(Overlay::AttachmentPath(
-                crate::ui::attachment_prompt::AttachmentPathState::new(),
-            ));
-            return;
-        }
         if ctrl && key.code == KeyCode::Char('x') {
             if !compose.attachments.is_empty() {
                 let index = compose.attachment_sel.min(compose.attachments.len() - 1);
@@ -2949,6 +2939,16 @@ impl App {
                     .attachment_sel
                     .min(compose.attachments.len().saturating_sub(1));
             }
+            return;
+        }
+        if ctrl && key.code == KeyCode::Char('s') {
+            self.send_compose();
+            return;
+        }
+        if !compose.editing && key.code == KeyCode::Char('A') {
+            self.overlay = Some(Overlay::AttachmentPath(
+                crate::ui::attachment_prompt::AttachmentPathState::new(),
+            ));
             return;
         }
 

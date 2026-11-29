@@ -519,7 +519,7 @@ pub fn render(app: &mut App, frame: &mut Frame, area: Rect) {
     );
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
-            format!("{attach_text}  (Ctrl+O add, Ctrl+X remove)"),
+            format!("{attach_text}  (A add, Ctrl+X remove)"),
             if attach_editing {
                 styles.active_selected
             } else if attach_focused {

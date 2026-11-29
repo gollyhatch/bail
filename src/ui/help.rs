@@ -102,7 +102,7 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+G", "commit body (fallback)"),
             ("Ctrl+S", "send message"),
             ("Ctrl+E / Alt+E", "edit in external editor"),
-            ("Ctrl+O", "attach file"),
+            ("A", "attach file (when not editing a field)"),
             ("Ctrl+X", "remove attachment"),
             ("Ctrl+Q", "leave compose (saves body edits as draft)"),
             ("Ctrl+C", "exit body insert; leave compose elsewhere"),

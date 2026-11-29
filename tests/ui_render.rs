@@ -679,13 +679,23 @@ async fn reply_prefills_compose() {
 }
 
 #[tokio::test]
+async fn compose_uppercase_a_types_while_editing() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('A'));
+    assert!(app.overlay.is_none());
+    assert_eq!(app.compose.as_ref().unwrap().to.value, "A");
+}
+
+#[tokio::test]
 async fn compose_attachment_tab_cycles_multiple_matches() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("alpha.txt"), b"a").unwrap();
     std::fs::write(dir.path().join("beta.txt"), b"b").unwrap();
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    ctrl(&mut app, 'o');
+    press(&mut app, KeyCode::Char('A'));
     for c in format!("{}/", dir.path().display()).chars() {
         press(&mut app, KeyCode::Char(c));
     }
@@ -718,7 +728,7 @@ async fn compose_attachments_add_multiple_with_completion() {
     std::fs::write(&second, b"also attached").unwrap();
     let mut app = app();
     press(&mut app, KeyCode::Char('c'));
-    ctrl(&mut app, 'o');
+    press(&mut app, KeyCode::Char('A'));
     assert!(matches!(
         app.overlay.as_ref(),
         Some(bail::state::Overlay::AttachmentPath(_))
