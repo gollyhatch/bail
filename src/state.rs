@@ -26,11 +26,46 @@ pub enum ConfirmIntent {
     BulkDelete(Vec<(MessageKey, DeletePlan)>),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelpContext {
+    List,
+    Reader,
+    Compose,
+}
+
+impl HelpContext {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::List => "message list",
+            Self::Reader => "reader",
+            Self::Compose => "compose",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct HelpState {
     pub scroll: u16,
     pub filter: TextField,
     pub searching: bool,
+    pub context: HelpContext,
+}
+
+impl Default for HelpState {
+    fn default() -> Self {
+        Self::new(HelpContext::List)
+    }
+}
+
+impl HelpState {
+    pub fn new(context: HelpContext) -> Self {
+        Self {
+            scroll: 0,
+            filter: TextField::default(),
+            searching: false,
+            context,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

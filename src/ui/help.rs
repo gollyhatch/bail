@@ -6,17 +6,21 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use crate::filter::fuzzy_score;
-use crate::state::HelpState;
+use crate::state::{HelpContext, HelpState};
 use crate::theme::Styles;
 
 struct Section {
     title: &'static str,
     entries: &'static [(&'static str, &'static str)],
+    contexts: &'static [HelpContext],
 }
+
+const LIST_OR_READER: &[HelpContext] = &[HelpContext::List, HelpContext::Reader];
 
 const SECTIONS: &[Section] = &[
     Section {
         title: "GLOBAL",
+        contexts: LIST_OR_READER,
         entries: &[
             ("Ctrl+K", "folder palette"),
             ("Ctrl+T", "theme picker"),
@@ -34,6 +38,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "MESSAGE LIST",
+        contexts: &[HelpContext::List],
         entries: &[
             ("j", "move down"),
             ("k", "move up"),
@@ -66,6 +71,7 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "READER",
+        contexts: &[HelpContext::Reader],
         entries: &[
             ("j", "scroll down"),
             ("k", "scroll up"),
@@ -98,8 +104,10 @@ const SECTIONS: &[Section] = &[
     },
     Section {
         title: "COMPOSE",
+        contexts: &[HelpContext::Compose],
         entries: &[
             ("i", "change sender identity"),
+            ("?", "show help"),
             ("s", "edit subject"),
             ("t", "add a To recipient"),
             ("c", "add a Cc recipient"),
@@ -115,102 +123,23 @@ const SECTIONS: &[Section] = &[
             ("Ctrl+C", "leave compose; body edits are saved as a draft"),
         ],
     },
-    Section {
-        title: "TEXT EDITING",
-        entries: &[
-            ("Ctrl+A", "start of line"),
-            ("Ctrl+E", "end of line (except compose)"),
-            ("Ctrl+U", "delete to start"),
-            ("Ctrl+K", "delete to end"),
-            ("Ctrl+W", "delete previous word"),
-            ("Ctrl+Left", "previous word"),
-            ("Alt+Left", "previous word"),
-            ("Ctrl+Right", "next word"),
-            ("Alt+Right", "next word"),
-        ],
-    },
-    Section {
-        title: "FOLDER PALETTE",
-        entries: &[
-            ("type", "filter folders"),
-            ("Up", "select previous folder"),
-            ("Down", "select next folder"),
-            ("Enter", "open folder"),
-            ("Esc", "close palette"),
-        ],
-    },
-    Section {
-        title: "ACCOUNT WIZARD",
-        entries: &[
-            ("Tab", "next field"),
-            ("Shift+Tab", "previous field"),
-            ("Ctrl+D", "discover settings"),
-            ("Ctrl+T", "test connection"),
-            ("Insert", "add identity"),
-            ("Ctrl+N", "add identity"),
-            ("h / l", "choose identity on the Identities row"),
-            ("Delete", "remove identity"),
-            ("Ctrl+S", "save account"),
-            ("Esc", "cancel wizard"),
-        ],
-    },
-    Section {
-        title: "SETTINGS",
-        entries: &[
-            ("j / k", "next / previous setting"),
-            ("g / G", "first / last setting"),
-            ("h / l", "change theme, toggle, or pick a value"),
-            (
-                "Enter",
-                "edit a value, toggle, open the theme picker or an account",
-            ),
-            ("+ Add account", "add a new account"),
-            ("Ctrl+S", "save settings"),
-            ("Esc / q", "close without saving"),
-        ],
-    },
-    Section {
-        title: "ACCOUNT SETTINGS",
-        entries: &[
-            (
-                "j / k",
-                "next / previous field; on the Identities row it selects identities and moves on at the ends",
-            ),
-            ("h / l", "previous / next field"),
-            ("g / G", "first / last field"),
-            ("Enter", "edit field or selected identity / commit"),
-            ("Esc / q", "cancel edit / close"),
-            ("Left / Right", "change protocol or security"),
-            ("d", "make selected identity the default"),
-            ("Insert", "add identity"),
-            ("Ctrl+N", "add identity"),
-            ("Delete", "remove identity"),
-            ("Ctrl+S", "save account"),
-        ],
-    },
-    Section {
-        title: "NOTES",
-        entries: &[
-            ("POP3", "read state is session-only"),
-            ("images", "config option shows images at startup"),
-            (
-                "BAIL_NO_NOTIFY=1",
-                "skip desktop notifications from check and watch",
-            ),
-        ],
-    },
 ];
 
-fn filtered_sections(query: &str) -> Vec<(&'static Section, Vec<(&'static str, &'static str)>)> {
+fn filtered_sections(
+    query: &str,
+    context: HelpContext,
+) -> Vec<(&'static Section, Vec<(&'static str, &'static str)>)> {
+    let sections = SECTIONS
+        .iter()
+        .filter(|section| section.contexts.contains(&context));
     if query.trim().is_empty() {
-        return SECTIONS
-            .iter()
+        return sections
             .map(|section| (section, section.entries.to_vec()))
             .collect();
     }
     let matcher = SkimMatcherV2::default().ignore_case();
     let mut out = Vec::new();
-    for section in SECTIONS {
+    for section in sections {
         let title_matches = fuzzy_score(&matcher, section.title, query).is_some();
         let entries: Vec<(&'static str, &'static str)> = if title_matches {
             section.entries.to_vec()
@@ -231,8 +160,8 @@ fn filtered_sections(query: &str) -> Vec<(&'static Section, Vec<(&'static str, &
     out
 }
 
-fn build_lines(query: &str, styles: &Styles) -> Vec<Line<'static>> {
-    let sections = filtered_sections(query);
+fn build_lines(query: &str, context: HelpContext, styles: &Styles) -> Vec<Line<'static>> {
+    let sections = filtered_sections(query, context);
     if sections.is_empty() {
         return vec![Line::from(Span::styled(
             "No matching help entries",
@@ -299,7 +228,10 @@ pub fn render(state: &mut HelpState, frame: &mut Frame, area: Rect, styles: &Sty
     super::clear_to_base(frame, rect, styles);
     let block = super::rounded_block(Block::bordered())
         .border_style(styles.border_focused)
-        .title(Span::styled(" Help ", styles.accent));
+        .title(Span::styled(
+            format!(" Help · {} ", state.context.label()),
+            styles.accent,
+        ));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     let query = state.filter.value.trim().to_string();
@@ -315,7 +247,7 @@ pub fn render(state: &mut HelpState, frame: &mut Frame, area: Rect, styles: &Sty
         frame.render_widget(Paragraph::new(search_line(state, styles)), search_area);
     }
 
-    let lines = build_lines(&query, styles);
+    let lines = build_lines(&query, state.context, styles);
     let max_scroll = lines
         .len()
         .saturating_sub(content_area.height as usize)

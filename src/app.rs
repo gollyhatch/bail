@@ -22,8 +22,8 @@ use crate::mail::{
 };
 pub use crate::state::ToastKind;
 use crate::state::{
-    AttachmentPickerState, ConfirmIntent, ConfirmState, DeletePlan, FilterPrompt, HelpState,
-    Overlay, PasswordPrompt, SearchFocus, SearchHit, SearchState, TextField, View,
+    AttachmentPickerState, ConfirmIntent, ConfirmState, DeletePlan, FilterPrompt, HelpContext,
+    HelpState, Overlay, PasswordPrompt, SearchFocus, SearchHit, SearchState, TextField, View,
 };
 use crate::theme::AppTheme;
 use crate::ui;
@@ -731,9 +731,7 @@ impl App {
                     self.refresh_visible();
                 }
             }
-            Action::Help => {
-                self.overlay = Some(Overlay::Help(HelpState::default()));
-            }
+            Action::Help => self.open_help(),
             Action::Refresh => self.refresh_all(),
             Action::FolderPalette => self.open_folder_palette(Vec::new()),
             Action::ThemePicker => self.open_theme_picker(),
@@ -1616,6 +1614,18 @@ impl App {
         self.overlay = Some(Overlay::FolderPalette(
             ui::folder_palette::FolderPaletteState::new(entries, move_keys, active),
         ));
+    }
+
+    /// Show help for the active screen.
+    fn open_help(&mut self) {
+        let context = if self.compose.is_some() {
+            HelpContext::Compose
+        } else if matches!(self.view, View::Reader(_)) {
+            HelpContext::Reader
+        } else {
+            HelpContext::List
+        };
+        self.overlay = Some(Overlay::Help(HelpState::new(context)));
     }
 
     /// Open the settings screen with the general options and account subsections.
@@ -3348,6 +3358,16 @@ impl App {
 
     fn handle_compose_key(&mut self, key: KeyEvent) {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if !ctrl
+            && key.code == KeyCode::Char('?')
+            && self
+                .compose
+                .as_ref()
+                .is_some_and(|compose| compose.edit.is_none())
+        {
+            self.open_help();
+            return;
+        }
         let Some(compose) = self.compose.as_mut() else {
             return;
         };

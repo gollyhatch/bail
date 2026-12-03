@@ -2681,17 +2681,14 @@ async fn help_search_filters_entries() {
         app.overlay.as_ref(),
         Some(bail::state::Overlay::Help(state)) if state.searching
     ));
-    for c in "default identity".chars() {
+    for c in "select all".chars() {
         press(&mut app, KeyCode::Char(c));
     }
     press(&mut app, KeyCode::Enter);
     let text = render(&mut app, 120, 40);
-    assert!(text.contains("Search: default identity"), "{text}");
-    assert!(text.contains("ACCOUNT SETTINGS"), "{text}");
-    assert!(
-        text.contains("make selected identity the default"),
-        "{text}"
-    );
+    assert!(text.contains("Search: select all"), "{text}");
+    assert!(text.contains("MESSAGE LIST"), "{text}");
+    assert!(text.contains("select all messages"), "{text}");
     assert!(!text.contains("GLOBAL"), "{text}");
 
     press(&mut app, KeyCode::Char('/'));
@@ -2807,16 +2804,59 @@ async fn folder_palette_shows_folder_icons_and_hints() {
 }
 
 #[tokio::test]
+async fn reader_help_only_shows_reader_keys() {
+    let mut app = app();
+    app.bodies.insert(
+        bail::mail::MessageKey {
+            account: 0,
+            folder: "INBOX".to_string(),
+            uid: 2,
+        },
+        parsed(2, "Second seeded subject"),
+    );
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('?'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Help · reader"), "{text}");
+    assert!(text.contains("READER"), "{text}");
+    assert!(text.contains("save attachment"), "{text}");
+    assert!(!text.contains("MESSAGE LIST"), "{text}");
+    assert!(!text.contains("COMPOSE"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+    assert!(matches!(app.view, View::Reader(_)));
+}
+
+#[tokio::test]
+async fn compose_help_only_shows_compose_keys() {
+    let mut app = app();
+    press(&mut app, KeyCode::Char('c'));
+    press(&mut app, KeyCode::Char('?'));
+    let text = render(&mut app, 120, 40);
+    assert!(text.contains("Help · compose"), "{text}");
+    assert!(text.contains("COMPOSE"), "{text}");
+    assert!(text.contains("send message"), "{text}");
+    assert!(!text.contains("MESSAGE LIST"), "{text}");
+    assert!(!text.contains("READER"), "{text}");
+    press(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+    assert!(app.compose.is_some());
+}
+
+#[tokio::test]
 async fn help_and_theme_picker_render() {
     let mut app = app();
     press(&mut app, KeyCode::Char('?'));
     let text = render(&mut app, 120, 40);
+    assert!(text.contains("Help · message list"), "{text}");
     assert!(text.contains("Ctrl+K"), "{text}");
     assert!(text.contains("GLOBAL"), "{text}");
+    assert!(text.contains("MESSAGE LIST"), "{text}");
+    assert!(!text.contains("READER"), "{text}");
+    assert!(!text.contains("COMPOSE"), "{text}");
     press(&mut app, KeyCode::Char('G'));
     let text = render(&mut app, 120, 40);
-    assert!(text.contains("ACCOUNT SETTINGS"), "{text}");
-    assert!(text.contains("read state is session-only"), "{text}");
+    assert!(!text.contains("ACCOUNT SETTINGS"), "{text}");
     press(&mut app, KeyCode::Esc);
     let original = app.theme.name.clone();
     ctrl(&mut app, 't');
